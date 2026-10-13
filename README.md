@@ -71,3 +71,43 @@ Then run:
 
 * [Install pre-commit globally](https://pre-commit.com/#installation)
 * From your checkout directory run `pre-commit install`
+
+## Usage
+
+Install the package (editable mode, for development):
+```
+pip install -e .
+```
+
+Set your Google Maps API key (the bundled cascades were trained on Google
+Static Maps imagery at zoom 18 — other imagery sources are not yet validated):
+```
+set GOOGLE_MAPS_API_KEY=your-key-here
+```
+
+Run a detection over a bounding box:
+```
+shakehole detect --min-lat 54.1950 --min-lng -2.1130 --max-lat 54.1960 --max-lng -2.1120 --output shakeholes.geojson
+```
+
+This downloads the minimal set of non-overlapping imagery tiles covering the
+box, runs both the "large" and "small" shakehole cascades over each, and
+writes detections (lat/lng + estimated diameter) as a GeoJSON file.
+
+## Architecture
+
+* `shakehole_detector/providers/` — pluggable imagery sources (`ImageProvider`
+  interface). Only `GoogleStaticMapsProvider` is implemented today; add new
+  providers here without touching tiling/detection/pipeline code.
+* `shakehole_detector/tiling.py` — deterministic, overlap-free tiling over a
+  bounding box using standard Web Mercator math (replaces the old project's
+  hardcoded, latitude-locked "snap grid").
+* `shakehole_detector/detection.py` — loads the two trained Haar cascades and
+  runs `detectMultiScale` with the tuned parameters from the original
+  `combined_detector.py` prototype.
+* `shakehole_detector/pipeline.py` — orchestrates tiling → fetch → detect →
+  geocode → dedupe → GeoJSON.
+* `shakehole_detector/cli.py` — Typer CLI entrypoint (`shakehole detect`).
+
+A browser UI (draw a box on an embedded map, trigger detection, view results)
+is planned as a thin FastAPI + Leaflet layer on top of this same pipeline.

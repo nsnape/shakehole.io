@@ -1,5 +1,5 @@
-<!--Cascade definition file, for detecting "large" shakeholes-->
 <?xml version="1.0"?>
+<!--Cascade definition file, for detecting "large" shakeholes-->
 <opencv_storage>
 <cascade>
   <stageType>BOOST</stageType>

@@ -1,0 +1,107 @@
+"""Orchestrates: bbox -> tiles -> fetch imagery -> detect -> geocode -> GeoJSON."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+from shakehole_detector.detection import ShakeholeDetector
+from shakehole_detector.providers.base import ImageProvider
+from shakehole_detector.tiling import USABLE_HEIGHT_PX, Tile, tiles_for_bbox
+
+# Standard Web Mercator ground resolution at the equator, zoom 0 (metres/pixel).
+_EQUATOR_METERS_PER_PIXEL_ZOOM0 = 156543.03392
+
+# Minimum separation (in metres) below which two detections of the same label
+# are considered the same shakehole, picked up twice across adjacent tiles.
+_DEDUPE_DISTANCE_M = 5.0
+
+
+@dataclass(frozen=True)
+class Detection:
+    lat: float
+    lng: float
+    diameter_m: float
+    label: str
+
+
+def _meters_per_pixel(lat: float, zoom: int) -> float:
+    return _EQUATOR_METERS_PER_PIXEL_ZOOM0 * math.cos(math.radians(lat)) / (2**zoom)
+
+
+def _decode_image(image_bytes: bytes) -> np.ndarray:
+    array = np.frombuffer(image_bytes, dtype=np.uint8)
+    image = cv2.imdecode(array, cv2.IMREAD_COLOR)
+    if image is None:
+        raise ValueError("Could not decode image bytes returned by provider")
+    # Crop off the Google logo strip, matching the training imagery exactly.
+    return image[:USABLE_HEIGHT_PX, :]
+
+
+def _detections_for_tile(tile: Tile, provider: ImageProvider, detector: ShakeholeDetector) -> list[Detection]:
+    image_bytes = provider.fetch(tile.to_image_tile())
+    image = _decode_image(image_bytes)
+    results = []
+    for raw in detector.detect(image):
+        cx, cy = raw.center
+        lat, lng = tile.pixel_to_latlng(cx, cy)
+        diameter_m = raw.width * _meters_per_pixel(lat, tile.zoom)
+        results.append(Detection(lat=lat, lng=lng, diameter_m=diameter_m, label=raw.label))
+    return results
+
+
+def _haversine_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    r = 6_371_000.0
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    d_phi = math.radians(lat2 - lat1)
+    d_lambda = math.radians(lng2 - lng1)
+    a = math.sin(d_phi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(d_lambda / 2) ** 2
+    return 2 * r * math.asin(min(1.0, math.sqrt(a)))
+
+
+def _dedupe(detections: list[Detection]) -> list[Detection]:
+    """Merges near-duplicate detections (same label) picked up across tile seams."""
+    kept: list[Detection] = []
+    for detection in detections:
+        if any(
+            d.label == detection.label and _haversine_m(d.lat, d.lng, detection.lat, detection.lng) < _DEDUPE_DISTANCE_M
+            for d in kept
+        ):
+            continue
+        kept.append(detection)
+    return kept
+
+
+def run_detection(
+    min_lat: float,
+    min_lng: float,
+    max_lat: float,
+    max_lng: float,
+    provider: ImageProvider,
+    zoom: int | None = None,
+    detector: ShakeholeDetector | None = None,
+) -> list[Detection]:
+    detector = detector or ShakeholeDetector()
+    tiles = tiles_for_bbox(min_lat, min_lng, max_lat, max_lng, **({"zoom": zoom} if zoom else {}))
+
+    all_detections: list[Detection] = []
+    for tile in tiles:
+        all_detections.extend(_detections_for_tile(tile, provider, detector))
+    return _dedupe(all_detections)
+
+
+def to_geojson(detections: list[Detection]) -> dict:
+    return {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": [d.lng, d.lat]},
+                "properties": {"label": d.label, "diameter_m": round(d.diameter_m, 2)},
+            }
+            for d in detections
+        ],
+    }

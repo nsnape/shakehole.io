@@ -1,0 +1,4 @@
+opencv-python-headless<5
+mercantile
+requests
+typer
