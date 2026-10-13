@@ -6,7 +6,8 @@ from shakehole_detector.pipeline import (Detection, _dedupe,
                                          fetch_preview_image, run_detection,
                                          to_geojson)
 from shakehole_detector.providers.base import ImageProvider, ImageTile
-from shakehole_detector.tiling import TRAINING_ZOOM, tiles_for_bbox
+from shakehole_detector.tiling import (REQUEST_SIZE_PX, TRAINING_ZOOM,
+                                       USABLE_HEIGHT_PX, tiles_for_bbox)
 
 
 class _StubProvider(ImageProvider):
@@ -104,8 +105,29 @@ def test_fetch_preview_image_stitches_tiles_and_returns_bounds():
 
     assert isinstance(image_bytes, bytes)
     assert len(image_bytes) > 0
-    south, west, north, east = bounds
-    assert south <= min_lat
-    assert north >= max_lat
-    assert west <= min_lng
-    assert east >= max_lng
+    # The stitched image is cropped back to exactly the requested bbox, so
+    # the overlay lines up with the rectangle the user drew (rather than the
+    # larger, grid-snapped area actually fetched).
+    assert bounds == (min_lat, min_lng, max_lat, max_lng)
+
+
+def test_fetch_preview_image_crops_canvas_to_requested_bbox_not_full_grid():
+    tile = tiles_for_bbox(54.1950, -2.1130, 54.1960, -2.1120, zoom=TRAINING_ZOOM)[0]
+    min_lat, min_lng, max_lat, max_lng = tile.bounds
+    # A tiny sub-region of the single tile actually fetched.
+    tiny_max_lat = min_lat + (max_lat - min_lat) * 0.1
+    tiny_max_lng = min_lng + (max_lng - min_lng) * 0.1
+
+    image_bytes, bounds = fetch_preview_image(
+        min_lat=min_lat,
+        min_lng=min_lng,
+        max_lat=tiny_max_lat,
+        max_lng=tiny_max_lng,
+        provider=_StubProvider(),
+    )
+
+    assert bounds == (min_lat, min_lng, tiny_max_lat, tiny_max_lng)
+    decoded = cv2.imdecode(np.frombuffer(image_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+    # Cropped image should be much smaller than a full, uncropped tile.
+    assert decoded.shape[0] < USABLE_HEIGHT_PX
+    assert decoded.shape[1] < REQUEST_SIZE_PX

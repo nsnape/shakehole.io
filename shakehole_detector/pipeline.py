@@ -11,7 +11,7 @@ import numpy as np
 from shakehole_detector.detection import CascadeParams, ShakeholeDetector
 from shakehole_detector.providers.base import ImageProvider
 from shakehole_detector.tiling import (REQUEST_SIZE_PX, USABLE_HEIGHT_PX, Tile,
-                                       tiles_for_bbox)
+                                       latlng_to_world_px, tiles_for_bbox)
 
 # Standard Web Mercator ground resolution at the equator, zoom 0 (metres/pixel).
 _EQUATOR_METERS_PER_PIXEL_ZOOM0 = 156543.03392
@@ -146,14 +146,17 @@ def fetch_preview_image(
     Lets the browser preview literally the imagery the detector analyses,
     instead of a generic basemap - without needing any browser-side Google
     API key or a live pannable tile layer. Returns (jpeg_bytes, bounds) where
-    bounds is (min_lat, min_lng, max_lat, max_lng) of the *stitched grid*,
-    which may extend slightly past the requested bbox (same grid-snapping
-    `run_detection` uses).
+    bounds is (min_lat, min_lng, max_lat, max_lng). Tiles are snapped to a
+    fixed grid and necessarily cover a slightly larger area than requested
+    (same grid-snapping `run_detection` uses to decide which tiles to fetch),
+    so the stitched canvas is cropped back down to exactly the requested
+    bbox before being returned, matching what `run_detection` actually keeps.
     """
     tiles = tiles_for_bbox(min_lat, min_lng, max_lat, max_lng, **({"zoom": zoom} if zoom else {}))
     if not tiles:
         raise ValueError("bbox produced no tiles")
 
+    effective_zoom = tiles[0].zoom
     cols = sorted({t.col for t in tiles})
     rows = sorted({t.row for t in tiles})
     col_index = {c: i for i, c in enumerate(cols)}
@@ -167,12 +170,21 @@ def fetch_preview_image(
             image
         )
 
-    top_left_tile = next(t for t in tiles if t.row == rows[0] and t.col == cols[0])
-    bottom_right_tile = next(t for t in tiles if t.row == rows[-1] and t.col == cols[-1])
-    _, west, north, _ = top_left_tile.bounds
-    south, _, _, east = bottom_right_tile.bounds
+    # Crop the stitched grid down to exactly the requested bbox, in world-pixel
+    # space, so the returned image/overlay lines up with the drawn rectangle.
+    canvas_origin_x = cols[0] * REQUEST_SIZE_PX
+    canvas_origin_y = rows[0] * USABLE_HEIGHT_PX
+    top_left_x, top_left_y = latlng_to_world_px(max_lat, min_lng, effective_zoom)
+    bottom_right_x, bottom_right_y = latlng_to_world_px(min_lat, max_lng, effective_zoom)
+
+    canvas_height, canvas_width = canvas.shape[:2]
+    crop_left = min(max(round(top_left_x - canvas_origin_x), 0), canvas_width)
+    crop_top = min(max(round(top_left_y - canvas_origin_y), 0), canvas_height)
+    crop_right = min(max(round(bottom_right_x - canvas_origin_x), crop_left), canvas_width)
+    crop_bottom = min(max(round(bottom_right_y - canvas_origin_y), crop_top), canvas_height)
+    canvas = canvas[crop_top:crop_bottom, crop_left:crop_right]
 
     success, encoded = cv2.imencode(".jpg", canvas)
     if not success:
         raise ValueError("Could not encode stitched preview image")
-    return encoded.tobytes(), (south, west, north, east)
+    return encoded.tobytes(), (min_lat, min_lng, max_lat, max_lng)
