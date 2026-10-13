@@ -153,6 +153,10 @@
     const detectBtn = document.getElementById('detect-btn');
     const statusEl = document.getElementById('status');
     const providerSelect = document.getElementById('provider-select');
+    const PROVIDER_LABELS = { google: 'Google', esri: 'Esri' };
+    function providerLabel() {
+      return PROVIDER_LABELS[providerSelect.value] || providerSelect.value;
+    }
     const largeEnabled = document.getElementById('large-enabled');
     const smallEnabled = document.getElementById('small-enabled');
     let currentBounds = null;
@@ -220,7 +224,7 @@
     previewBtn.addEventListener('click', async () => {
       if (!currentBounds) return;
       previewBtn.disabled = true;
-      statusEl.textContent = 'Fetching the real Google imagery for this box...';
+      statusEl.textContent = `Fetching the real ${providerLabel()} imagery for this box...`;
 
       try {
         const response = await fetch('/api/preview', {
@@ -257,7 +261,7 @@
     detectBtn.addEventListener('click', async () => {
       if (!currentBounds) return;
       detectBtn.disabled = true;
-      statusEl.textContent = 'Running detection locally (this calls your Google Maps API key)...';
+      statusEl.textContent = `Running detection locally using ${providerLabel()} imagery...`;
       resultsLayer.clearLayers();
 
       try {
