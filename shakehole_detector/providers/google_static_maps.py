@@ -12,7 +12,7 @@ import os
 
 import requests
 
-from shakehole_detector.providers.base import ImageProvider, ImageTile
+from shakehole_detector.providers.base import ImageProvider, ImageTile, ProviderError
 
 STATIC_MAPS_URL = "https://maps.googleapis.com/maps/api/staticmap"
 API_KEY_ENV_VAR = "GOOGLE_MAPS_API_KEY"
@@ -38,5 +38,10 @@ class GoogleStaticMapsProvider(ImageProvider):
             },
             timeout=30,
         )
-        response.raise_for_status()
+        if not response.ok:
+            # Google returns the real reason (invalid key, API not enabled,
+            # over quota, referrer/IP restricted, etc.) in the response body.
+            raise ProviderError(
+                f"Google Static Maps request failed (HTTP {response.status_code}): {response.text.strip()[:500]}"
+            )
         return response.content

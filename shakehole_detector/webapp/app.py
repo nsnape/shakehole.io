@@ -23,6 +23,7 @@ from shakehole_detector.detection import (DEFAULT_LARGE_PARAMS,
 from shakehole_detector.pipeline import (fetch_preview_image, run_detection,
                                          to_geojson)
 from shakehole_detector.providers import PROVIDERS
+from shakehole_detector.providers.base import ProviderError
 from shakehole_detector.tiling import TRAINING_ZOOM
 
 _STATIC_DIR = Path(__file__).parent / "static"
@@ -93,7 +94,7 @@ def detect(request: DetectRequest) -> dict:
             large_params=request.large_params.to_cascade_params(),
             small_params=request.small_params.to_cascade_params(),
         )
-    except ValueError as e:
+    except (ValueError, ProviderError) as e:
         raise HTTPException(400, str(e)) from e
 
     return to_geojson(detections)
@@ -111,7 +112,7 @@ def preview(request: BBoxRequest) -> dict:
             provider=provider,
             zoom=request.zoom,
         )
-    except ValueError as e:
+    except (ValueError, ProviderError) as e:
         raise HTTPException(400, str(e)) from e
 
     encoded = base64.b64encode(image_bytes).decode("ascii")

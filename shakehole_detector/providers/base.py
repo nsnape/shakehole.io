@@ -28,3 +28,9 @@ class ImageProvider(ABC):
     @abstractmethod
     def fetch(self, tile: ImageTile) -> bytes:
         """Return raw encoded image bytes (e.g. JPEG/PNG) for the given tile."""
+
+
+class ProviderError(Exception):
+    """Raised when an imagery provider fails to fetch a tile (e.g. a rejected
+    API request), carrying a human-readable reason instead of letting the
+    underlying HTTP/library exception crash the caller."""

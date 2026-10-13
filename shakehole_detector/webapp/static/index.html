@@ -118,6 +118,16 @@
       return Number(document.getElementById(id).value);
     }
 
+    async function errorMessage(response) {
+      const text = await response.text();
+      try {
+        const parsed = JSON.parse(text);
+        return parsed.detail || text;
+      } catch {
+        return text || response.statusText;
+      }
+    }
+
     function cascadeParams(prefix) {
       return {
         scale_factor: numVal(`${prefix}-scale-factor`),
@@ -155,8 +165,7 @@
         });
 
         if (!response.ok) {
-          const err = await response.json();
-          throw new Error(err.detail || response.statusText);
+          throw new Error(await errorMessage(response));
         }
 
         const { image_data_url, bounds } = await response.json();
@@ -195,8 +204,7 @@
         });
 
         if (!response.ok) {
-          const err = await response.json();
-          throw new Error(err.detail || response.statusText);
+          throw new Error(await errorMessage(response));
         }
 
         const geojson = await response.json();

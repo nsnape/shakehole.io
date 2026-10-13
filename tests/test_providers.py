@@ -1,0 +1,29 @@
+from unittest.mock import Mock, patch
+
+import pytest
+
+from shakehole_detector.providers.base import ImageTile, ProviderError
+from shakehole_detector.providers.google_static_maps import GoogleStaticMapsProvider
+
+
+def _tile() -> ImageTile:
+    return ImageTile(center_lat=54.1, center_lng=-2.1, zoom=18, width_px=640, height_px=640)
+
+
+def test_fetch_returns_bytes_on_success():
+    provider = GoogleStaticMapsProvider(api_key="fake-key")
+    fake_response = Mock(ok=True, content=b"fake-image-bytes")
+    with patch("shakehole_detector.providers.google_static_maps.requests.get", return_value=fake_response):
+        assert provider.fetch(_tile()) == b"fake-image-bytes"
+
+
+def test_fetch_raises_provider_error_with_reason_on_rejected_request():
+    provider = GoogleStaticMapsProvider(api_key="invalid-key")
+    fake_response = Mock(
+        ok=False,
+        status_code=403,
+        text="This API project is not authorized to use this API.",
+    )
+    with patch("shakehole_detector.providers.google_static_maps.requests.get", return_value=fake_response):
+        with pytest.raises(ProviderError, match="not authorized"):
+            provider.fetch(_tile())

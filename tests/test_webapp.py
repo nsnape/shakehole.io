@@ -1,6 +1,7 @@
 from fastapi.testclient import TestClient
 
 from shakehole_detector.pipeline import Detection
+from shakehole_detector.providers.base import ProviderError
 from shakehole_detector.webapp.app import app
 
 client = TestClient(app)
@@ -93,3 +94,41 @@ def test_detect_endpoint_requires_api_key(monkeypatch):
         json={"min_lat": 54.0, "min_lng": -2.2, "max_lat": 54.2, "max_lng": -2.0},
     )
     assert response.status_code == 400
+
+
+def test_detect_endpoint_surfaces_provider_error_as_400_not_bare_500(monkeypatch):
+    def fake_run_detection(
+        min_lat, min_lng, max_lat, max_lng, provider, zoom=None, detector=None, large_params=None, small_params=None
+    ):
+        raise ProviderError("Google Static Maps request failed (HTTP 403): not authorized")
+
+    import shakehole_detector.webapp.app as app_module
+
+    monkeypatch.setattr(app_module, "run_detection", fake_run_detection)
+    monkeypatch.setenv("GOOGLE_MAPS_API_KEY", "fake-key-for-test")
+
+    response = client.post(
+        "/api/detect",
+        json={"min_lat": 54.0, "min_lng": -2.2, "max_lat": 54.2, "max_lng": -2.0},
+    )
+
+    assert response.status_code == 400
+    assert "not authorized" in response.json()["detail"]
+
+
+def test_preview_endpoint_surfaces_provider_error_as_400_not_bare_500(monkeypatch):
+    def fake_fetch_preview_image(min_lat, min_lng, max_lat, max_lng, provider, zoom=None):
+        raise ProviderError("Google Static Maps request failed (HTTP 403): not authorized")
+
+    import shakehole_detector.webapp.app as app_module
+
+    monkeypatch.setattr(app_module, "fetch_preview_image", fake_fetch_preview_image)
+    monkeypatch.setenv("GOOGLE_MAPS_API_KEY", "fake-key-for-test")
+
+    response = client.post(
+        "/api/preview",
+        json={"min_lat": 54.0, "min_lng": -2.2, "max_lat": 54.2, "max_lng": -2.0},
+    )
+
+    assert response.status_code == 400
+    assert "not authorized" in response.json()["detail"]

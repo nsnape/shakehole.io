@@ -10,6 +10,7 @@ from shakehole_detector.detection import (DEFAULT_LARGE_PARAMS,
                                           DEFAULT_SMALL_PARAMS, CascadeParams)
 from shakehole_detector.pipeline import run_detection, to_geojson
 from shakehole_detector.providers import PROVIDERS
+from shakehole_detector.providers.base import ProviderError
 from shakehole_detector.tiling import TRAINING_ZOOM
 
 app = typer.Typer(help="Detect shakeholes in satellite imagery over a bounding box.")
@@ -58,16 +59,19 @@ def detect(
     large_params = CascadeParams(large_scale_factor, large_min_neighbors, large_min_size, large_max_size)
     small_params = CascadeParams(small_scale_factor, small_min_neighbors, small_min_size, small_max_size)
 
-    detections = run_detection(
-        min_lat,
-        min_lng,
-        max_lat,
-        max_lng,
-        provider=provider,
-        zoom=zoom,
-        large_params=large_params,
-        small_params=small_params,
-    )
+    try:
+        detections = run_detection(
+            min_lat,
+            min_lng,
+            max_lat,
+            max_lng,
+            provider=provider,
+            zoom=zoom,
+            large_params=large_params,
+            small_params=small_params,
+        )
+    except ProviderError as e:
+        raise typer.BadParameter(str(e)) from e
     with open(output, "w") as f:
         json.dump(to_geojson(detections), f, indent=2)
 
