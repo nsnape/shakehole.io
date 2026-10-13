@@ -100,7 +100,32 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
   <script>
-    const map = L.map('map').setView([54.196, -2.112], 15); // Pennines, matches original project's test area
+    const DEFAULT_VIEW = { lat: 54.196, lng: -2.112, zoom: 15 }; // Pennines, matches original project's test area
+    const VIEW_STORAGE_KEY = 'shakehole-map-view';
+
+    function loadSavedView() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(VIEW_STORAGE_KEY));
+        if (saved && Number.isFinite(saved.lat) && Number.isFinite(saved.lng) && Number.isFinite(saved.zoom)) {
+          return saved;
+        }
+      } catch {
+        // Ignore corrupt/missing storage and fall back to the default view.
+      }
+      return DEFAULT_VIEW;
+    }
+
+    const initialView = loadSavedView();
+    const map = L.map('map').setView([initialView.lat, initialView.lng], initialView.zoom);
+
+    // Remember the map position across page refreshes.
+    map.on('moveend', () => {
+      const center = map.getCenter();
+      localStorage.setItem(
+        VIEW_STORAGE_KEY,
+        JSON.stringify({ lat: center.lat, lng: center.lng, zoom: map.getZoom() }),
+      );
+    });
 
     const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap contributors',
