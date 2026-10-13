@@ -72,10 +72,14 @@
     );
 
     const layersControl = L.control
-      .layers({
-        'Street (OpenStreetMap)': osmLayer,
-        'Satellite (Esri, no key needed)': esriSatelliteLayer,
-      })
+      .layers(
+        {
+          'Street (OpenStreetMap)': osmLayer,
+          'Satellite (Esri, no key needed)': esriSatelliteLayer,
+        },
+        null,
+        { position: 'bottomleft' }, // top-right is covered by #panel; top-left is the draw/zoom toolbar
+      )
       .addTo(map);
 
     // Optionally add the real Google satellite imagery (what detection
