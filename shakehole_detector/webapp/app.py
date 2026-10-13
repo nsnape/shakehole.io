@@ -2,18 +2,15 @@
 
 Not designed to be deployed/hosted publicly. The Google Maps API key is read
 server-side from the environment (or passed via CLI) and used for the actual
-detection imagery fetches without ever reaching the browser. The one
-exception is the optional "Google Satellite" basemap layer in the UI (purely
-a visual aid for drawing the box): if you opt into that layer, the same key
-is sent to the browser via ``/api/config`` so the Google Maps JavaScript API
-can render it. Since this app only binds to localhost, that exposure stays
-on your machine, but restrict the key (e.g. to localhost referrers) if
-you're cautious.
+detection imagery fetches without ever reaching the browser. The optional
+"Preview imagery" feature re-uses this same server-side fetch to stitch and
+return a one-off JPEG of the exact tiles that would be analysed, so the
+browser never needs its own Google Maps JavaScript API key.
 """
 
 from __future__ import annotations
 
-import os
+import base64
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -23,7 +20,8 @@ from pydantic import BaseModel
 
 from shakehole_detector.detection import (DEFAULT_LARGE_PARAMS,
                                           DEFAULT_SMALL_PARAMS, CascadeParams)
-from shakehole_detector.pipeline import run_detection, to_geojson
+from shakehole_detector.pipeline import (fetch_preview_image, run_detection,
+                                         to_geojson)
 from shakehole_detector.providers import PROVIDERS
 from shakehole_detector.tiling import TRAINING_ZOOM
 
@@ -31,6 +29,15 @@ _STATIC_DIR = Path(__file__).parent / "static"
 
 app = FastAPI(title="Shakehole Detector (local)")
 app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
+
+
+class BBoxRequest(BaseModel):
+    min_lat: float
+    min_lng: float
+    max_lat: float
+    max_lng: float
+    provider: str = "google"
+    zoom: int = TRAINING_ZOOM
 
 
 class CascadeParamsRequest(BaseModel):
@@ -43,13 +50,7 @@ class CascadeParamsRequest(BaseModel):
         return CascadeParams(self.scale_factor, self.min_neighbors, self.min_size, self.max_size)
 
 
-class DetectRequest(BaseModel):
-    min_lat: float
-    min_lng: float
-    max_lat: float
-    max_lng: float
-    provider: str = "google"
-    zoom: int = TRAINING_ZOOM
+class DetectRequest(BBoxRequest):
     large_params: CascadeParamsRequest = CascadeParamsRequest(
         scale_factor=DEFAULT_LARGE_PARAMS.scale_factor,
         min_neighbors=DEFAULT_LARGE_PARAMS.min_neighbors,
@@ -64,32 +65,23 @@ class DetectRequest(BaseModel):
     )
 
 
+def _build_provider(name: str):
+    if name not in PROVIDERS:
+        raise HTTPException(400, f"Unknown provider '{name}'. Choose from: {', '.join(PROVIDERS)}")
+    try:
+        return PROVIDERS[name]()
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
 @app.get("/")
 def index() -> FileResponse:
     return FileResponse(_STATIC_DIR / "index.html")
 
 
-@app.get("/api/config")
-def config() -> dict:
-    """Non-sensitive-by-default config for the frontend.
-
-    Only returns the Google Maps API key if one is configured, and only
-    because the optional "Google Satellite" basemap layer needs it client-side
-    to call the Google Maps JavaScript API. Detection itself never relies on
-    this endpoint.
-    """
-    return {"google_maps_browser_key": os.environ.get("GOOGLE_MAPS_API_KEY")}
-
-
 @app.post("/api/detect")
 def detect(request: DetectRequest) -> dict:
-    if request.provider not in PROVIDERS:
-        raise HTTPException(400, f"Unknown provider '{request.provider}'. Choose from: {', '.join(PROVIDERS)}")
-    try:
-        provider = PROVIDERS[request.provider]()
-    except ValueError as e:
-        raise HTTPException(400, str(e)) from e
-
+    provider = _build_provider(request.provider)
     try:
         detections = run_detection(
             request.min_lat,
@@ -105,3 +97,25 @@ def detect(request: DetectRequest) -> dict:
         raise HTTPException(400, str(e)) from e
 
     return to_geojson(detections)
+
+
+@app.post("/api/preview")
+def preview(request: BBoxRequest) -> dict:
+    provider = _build_provider(request.provider)
+    try:
+        image_bytes, (south, west, north, east) = fetch_preview_image(
+            request.min_lat,
+            request.min_lng,
+            request.max_lat,
+            request.max_lng,
+            provider=provider,
+            zoom=request.zoom,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+    encoded = base64.b64encode(image_bytes).decode("ascii")
+    return {
+        "image_data_url": f"data:image/jpeg;base64,{encoded}",
+        "bounds": {"south": south, "west": west, "north": north, "east": east},
+    }

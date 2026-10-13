@@ -10,7 +10,8 @@ import numpy as np
 
 from shakehole_detector.detection import CascadeParams, ShakeholeDetector
 from shakehole_detector.providers.base import ImageProvider
-from shakehole_detector.tiling import USABLE_HEIGHT_PX, Tile, tiles_for_bbox
+from shakehole_detector.tiling import (REQUEST_SIZE_PX, USABLE_HEIGHT_PX, Tile,
+                                       tiles_for_bbox)
 
 # Standard Web Mercator ground resolution at the equator, zoom 0 (metres/pixel).
 _EQUATOR_METERS_PER_PIXEL_ZOOM0 = 156543.03392
@@ -130,3 +131,48 @@ def to_geojson(detections: list[Detection]) -> dict:
             }
         )
     return {"type": "FeatureCollection", "features": features}
+
+
+def fetch_preview_image(
+    min_lat: float,
+    min_lng: float,
+    max_lat: float,
+    max_lng: float,
+    provider: ImageProvider,
+    zoom: int | None = None,
+) -> tuple[bytes, tuple[float, float, float, float]]:
+    """Stitches the exact tiles `run_detection` would fetch into one JPEG.
+
+    Lets the browser preview literally the imagery the detector analyses,
+    instead of a generic basemap - without needing any browser-side Google
+    API key or a live pannable tile layer. Returns (jpeg_bytes, bounds) where
+    bounds is (min_lat, min_lng, max_lat, max_lng) of the *stitched grid*,
+    which may extend slightly past the requested bbox (same grid-snapping
+    `run_detection` uses).
+    """
+    tiles = tiles_for_bbox(min_lat, min_lng, max_lat, max_lng, **({"zoom": zoom} if zoom else {}))
+    if not tiles:
+        raise ValueError("bbox produced no tiles")
+
+    cols = sorted({t.col for t in tiles})
+    rows = sorted({t.row for t in tiles})
+    col_index = {c: i for i, c in enumerate(cols)}
+    row_index = {r: i for i, r in enumerate(rows)}
+
+    canvas = np.zeros((len(rows) * USABLE_HEIGHT_PX, len(cols) * REQUEST_SIZE_PX, 3), dtype=np.uint8)
+    for tile in tiles:
+        image = _decode_image(provider.fetch(tile.to_image_tile()))
+        r, c = row_index[tile.row], col_index[tile.col]
+        canvas[r * USABLE_HEIGHT_PX : (r + 1) * USABLE_HEIGHT_PX, c * REQUEST_SIZE_PX : (c + 1) * REQUEST_SIZE_PX] = (
+            image
+        )
+
+    top_left_tile = next(t for t in tiles if t.row == rows[0] and t.col == cols[0])
+    bottom_right_tile = next(t for t in tiles if t.row == rows[-1] and t.col == cols[-1])
+    _, west, north, _ = top_left_tile.bounds
+    south, _, _, east = bottom_right_tile.bounds
+
+    success, encoded = cv2.imencode(".jpg", canvas)
+    if not success:
+        raise ValueError("Could not encode stitched preview image")
+    return encoded.tobytes(), (south, west, north, east)

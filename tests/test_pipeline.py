@@ -2,7 +2,8 @@ import cv2
 import numpy as np
 
 from shakehole_detector.detection import RawDetection
-from shakehole_detector.pipeline import (Detection, _dedupe, run_detection,
+from shakehole_detector.pipeline import (Detection, _dedupe,
+                                         fetch_preview_image, run_detection,
                                          to_geojson)
 from shakehole_detector.providers.base import ImageProvider, ImageTile
 from shakehole_detector.tiling import TRAINING_ZOOM, tiles_for_bbox
@@ -84,3 +85,27 @@ def test_run_detection_drops_detections_outside_requested_bbox():
         detector=_StubDetector(),
     )
     assert detections == []
+
+
+def test_fetch_preview_image_stitches_tiles_and_returns_bounds():
+    # A bbox spanning 2 columns x 1 row of tiles.
+    first_tile = tiles_for_bbox(54.1950, -2.1130, 54.1960, -2.1120, zoom=TRAINING_ZOOM)[0]
+    min_lat, min_lng, max_lat, _ = first_tile.bounds
+    # Extend east far enough to require a second tile column.
+    max_lng = first_tile.bounds[3] + (first_tile.bounds[3] - min_lng)
+
+    image_bytes, bounds = fetch_preview_image(
+        min_lat=min_lat,
+        min_lng=min_lng,
+        max_lat=max_lat,
+        max_lng=max_lng,
+        provider=_StubProvider(),
+    )
+
+    assert isinstance(image_bytes, bytes)
+    assert len(image_bytes) > 0
+    south, west, north, east = bounds
+    assert south <= min_lat
+    assert north >= max_lat
+    assert west <= min_lng
+    assert east >= max_lng
