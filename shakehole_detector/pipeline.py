@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import concurrent.futures
 import math
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 
 import cv2
@@ -26,6 +28,46 @@ _DEDUPE_DISTANCE_M = 5.0
 # spanning more than one tile. 8 is a conservative cap to avoid hammering the
 # API with bursts on very large boxes.
 _MAX_CONCURRENT_FETCHES = 8
+
+# In-process cache of raw fetched tile bytes, so e.g. clicking "Preview
+# imagery" then "Detect shakeholes" over the same box re-uses the already
+# -fetched imagery instead of re-calling the (billed) provider for every
+# tile a second time. Keyed by provider identity + exact tile grid cell, so
+# different API keys/providers or overlapping-but-different boxes never
+# collide. Cleared automatically on server restart; no TTL since Google's
+# satellite imagery for a given tile doesn't change on short timescales.
+_TILE_CACHE_MAX_ENTRIES = 256
+_tile_cache: "OrderedDict[tuple, bytes]" = OrderedDict()
+_tile_cache_lock = threading.Lock()
+
+
+def _tile_cache_key(tile: Tile, provider: ImageProvider) -> tuple:
+    return (type(provider).__name__, getattr(provider, "api_key", None), tile.col, tile.row, tile.zoom)
+
+
+def _fetch_tile_bytes_cached(tile: Tile, provider: ImageProvider) -> bytes:
+    key = _tile_cache_key(tile, provider)
+    with _tile_cache_lock:
+        cached = _tile_cache.get(key)
+        if cached is not None:
+            _tile_cache.move_to_end(key)
+            return cached
+
+    image_bytes = provider.fetch(tile.to_image_tile())
+
+    with _tile_cache_lock:
+        _tile_cache[key] = image_bytes
+        _tile_cache.move_to_end(key)
+        while len(_tile_cache) > _TILE_CACHE_MAX_ENTRIES:
+            _tile_cache.popitem(last=False)
+
+    return image_bytes
+
+
+def _clear_tile_cache() -> None:
+    """Test helper: reset the module-level tile cache between test cases."""
+    with _tile_cache_lock:
+        _tile_cache.clear()
 
 
 @dataclass(frozen=True)
@@ -51,7 +93,7 @@ def _decode_image(image_bytes: bytes) -> np.ndarray:
 
 
 def _fetch_tile_image(tile: Tile, provider: ImageProvider) -> tuple[Tile, np.ndarray]:
-    image_bytes = provider.fetch(tile.to_image_tile())
+    image_bytes = _fetch_tile_bytes_cached(tile, provider)
     return tile, _decode_image(image_bytes)
 
 

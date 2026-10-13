@@ -93,7 +93,10 @@ shakehole detect --min-lat 54.1950 --min-lng -2.1130 --max-lat 54.1960 --max-lng
 This downloads the minimal set of non-overlapping imagery tiles covering the
 box, runs both the "large" and "small" shakehole cascades over each, and
 writes detections (lat/lng + estimated diameter) as a GeoJSON file. Tiles are
-fetched concurrently (up to 8 at once). As a safety guard against an
+fetched concurrently (up to 8 at once), and successfully fetched tile bytes
+are cached in-process for the lifetime of the server — so e.g. clicking
+"Preview imagery" then "Detect shakeholes" over the same (unchanged) box only
+fetches each tile from the provider once. As a safety guard against an
 accidentally huge box or very high zoom triggering dozens of billed API
 calls, a single request is capped at `MAX_TILES` (64, an 8x8 grid) in
 `tiling.py`; drawing a smaller area or lowering `--zoom` reduces the tile

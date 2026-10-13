@@ -20,6 +20,17 @@ class _StubProvider(ImageProvider):
         return encoded.tobytes()
 
 
+class _CountingStubProvider(_StubProvider):
+    """Same as _StubProvider, but counts how many times fetch() is called."""
+
+    def __init__(self):
+        self.fetch_count = 0
+
+    def fetch(self, tile: ImageTile) -> bytes:
+        self.fetch_count += 1
+        return super().fetch(tile)
+
+
 class _StubDetector:
     """Always finds one 'large' shakehole dead centre of the tile."""
 
@@ -131,3 +142,45 @@ def test_fetch_preview_image_crops_canvas_to_requested_bbox_not_full_grid():
     # Cropped image should be much smaller than a full, uncropped tile.
     assert decoded.shape[0] < USABLE_HEIGHT_PX
     assert decoded.shape[1] < REQUEST_SIZE_PX
+
+
+def test_detect_reuses_imagery_already_fetched_by_a_preview_for_the_same_box():
+    tile = tiles_for_bbox(54.1950, -2.1130, 54.1960, -2.1120, zoom=TRAINING_ZOOM)[0]
+    bounds_min_lat, bounds_min_lng, bounds_max_lat, bounds_max_lng = tile.bounds
+    # A box safely interior to the single tile (reusing the exact tile
+    # bounds can land on a tile-grid boundary and spill into neighbours).
+    min_lat = bounds_min_lat + (bounds_max_lat - bounds_min_lat) * 0.1
+    max_lat = bounds_min_lat + (bounds_max_lat - bounds_min_lat) * 0.9
+    min_lng = bounds_min_lng + (bounds_max_lng - bounds_min_lng) * 0.1
+    max_lng = bounds_min_lng + (bounds_max_lng - bounds_min_lng) * 0.9
+    provider = _CountingStubProvider()
+
+    fetch_preview_image(min_lat, min_lng, max_lat, max_lng, provider=provider)
+    assert provider.fetch_count == 1
+
+    run_detection(min_lat, min_lng, max_lat, max_lng, provider=provider, detector=_StubDetector())
+    # Same bbox -> same tile grid cell -> served from cache, no second fetch.
+    assert provider.fetch_count == 1
+
+
+def test_different_api_keys_do_not_share_cached_imagery():
+    tile = tiles_for_bbox(54.1950, -2.1130, 54.1960, -2.1120, zoom=TRAINING_ZOOM)[0]
+    bounds_min_lat, bounds_min_lng, bounds_max_lat, bounds_max_lng = tile.bounds
+    min_lat = bounds_min_lat + (bounds_max_lat - bounds_min_lat) * 0.1
+    max_lat = bounds_min_lat + (bounds_max_lat - bounds_min_lat) * 0.9
+    min_lng = bounds_min_lng + (bounds_max_lng - bounds_min_lng) * 0.1
+    max_lng = bounds_min_lng + (bounds_max_lng - bounds_min_lng) * 0.9
+
+    class _KeyedProvider(_CountingStubProvider):
+        def __init__(self, api_key):
+            super().__init__()
+            self.api_key = api_key
+
+    provider_a = _KeyedProvider("key-a")
+    provider_b = _KeyedProvider("key-b")
+
+    fetch_preview_image(min_lat, min_lng, max_lat, max_lng, provider=provider_a)
+    fetch_preview_image(min_lat, min_lng, max_lat, max_lng, provider=provider_b)
+
+    assert provider_a.fetch_count == 1
+    assert provider_b.fetch_count == 1
