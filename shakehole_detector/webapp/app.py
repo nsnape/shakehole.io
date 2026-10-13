@@ -37,7 +37,7 @@ class BBoxRequest(BaseModel):
     min_lng: float
     max_lat: float
     max_lng: float
-    provider: str = "google"
+    provider: str = "esri"
     zoom: int = TRAINING_ZOOM
 
 

@@ -39,10 +39,10 @@
     <p style="font-size:0.85em;">Click "Draw area", then drag a rectangle on the map.</p>
     <button id="draw-btn">Draw area</button>
     <div class="param-row provider-row" style="margin-top:8px;">
-      <label for="provider-select" title="Which imagery source to fetch and analyse. The cascades were trained only on Google imagery, so Esri results are experimental.">Imagery source</label>
+      <label for="provider-select" title="Which imagery source to fetch and analyse. Esri needs no API key, but the cascades were trained only on Google imagery, so Esri results are experimental.">Imagery source</label>
       <select id="provider-select" style="flex:1;">
-        <option value="google">Google Static Maps</option>
         <option value="esri">Esri (no key needed, experimental)</option>
+        <option value="google">Google Static Maps</option>
       </select>
     </div>
     <button id="preview-btn" disabled>Preview imagery</button>
