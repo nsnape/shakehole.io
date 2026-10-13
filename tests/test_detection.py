@@ -21,7 +21,12 @@ def test_default_params_match_original_combined_detector_values():
     assert DEFAULT_LARGE_PARAMS == CascadeParams(
         scale_factor=1.9, min_neighbors=20, min_size=(50, 50), max_size=(150, 150)
     )
-    assert DEFAULT_SMALL_PARAMS == CascadeParams(scale_factor=2.0, min_neighbors=2, min_size=(2, 2), max_size=(49, 49))
+    # Small's min_size differs from the original combined_detector.py's (2, 2):
+    # both cascades are trained on 20x20 windows, so OpenCV clamps any
+    # smaller minSize up to 20 anyway - (2, 2) was a no-op, corrected to (20, 20).
+    assert DEFAULT_SMALL_PARAMS == CascadeParams(
+        scale_factor=2.0, min_neighbors=2, min_size=(20, 20), max_size=(49, 49)
+    )
 
 
 def test_custom_params_are_applied_to_cascades():

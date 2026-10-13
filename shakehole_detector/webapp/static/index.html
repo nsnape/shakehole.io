@@ -57,39 +57,39 @@
       <div class="param-group">
         <h4><label><input type="checkbox" id="large-enabled" checked> Large cascade</label></h4>
         <div class="param-row">
-          <label title="How much the image shrinks at each search step. Keep this small (roughly 1.05-2.5) - large values (e.g. 20+) skip almost all scales and produce noisy, meaningless results.">scaleFactor</label>
-          <input id="large-scale-factor" type="number" step="0.1" value="1.9">
+          <label title="How much the image shrinks at each search step. Must be greater than 1 - keep it small (roughly 1.05-2.5); large values (e.g. 20+) skip almost all scales and produce noisy, meaningless results.">scaleFactor</label>
+          <input id="large-scale-factor" type="number" step="0.01" min="1.01" value="1.9">
         </div>
         <div class="param-row">
           <label title="How many overlapping detections must agree before one is kept. Higher = stricter, fewer false positives. Lower (1-2) = many more detections, most of them likely noise.">minNeighbors</label>
-          <input id="large-min-neighbors" type="number" value="20">
+          <input id="large-min-neighbors" type="number" step="1" min="1" value="20">
         </div>
         <div class="param-row">
-          <label title="Smallest detection window size, in pixels (used for both width and height - shakehole cascades were trained on square patches).">minSize</label>
-          <input id="large-min-size" type="number" value="50">
+          <label title="Smallest detection window size, in pixels (used for both width and height - shakehole cascades were trained on square patches). Both cascades were trained on 20x20 windows, so values below 20 are clamped up by OpenCV and have no effect.">minSize</label>
+          <input id="large-min-size" type="number" step="1" min="20" value="50">
         </div>
         <div class="param-row">
-          <label title="Largest detection window size, in pixels (used for both width and height).">maxSize</label>
-          <input id="large-max-size" type="number" value="150">
+          <label title="Largest detection window size, in pixels (used for both width and height). Must be at least minSize.">maxSize</label>
+          <input id="large-max-size" type="number" step="1" min="20" value="150">
         </div>
       </div>
       <div class="param-group">
         <h4><label><input type="checkbox" id="small-enabled" checked> Small cascade</label></h4>
         <div class="param-row">
-          <label title="How much the image shrinks at each search step. Keep this small (roughly 1.05-2.5) - large values (e.g. 20+) skip almost all scales and produce noisy, meaningless results.">scaleFactor</label>
-          <input id="small-scale-factor" type="number" step="0.1" value="2">
+          <label title="How much the image shrinks at each search step. Must be greater than 1 - keep it small (roughly 1.05-2.5); large values (e.g. 20+) skip almost all scales and produce noisy, meaningless results.">scaleFactor</label>
+          <input id="small-scale-factor" type="number" step="0.01" min="1.01" value="2">
         </div>
         <div class="param-row">
           <label title="How many overlapping detections must agree before one is kept. Higher = stricter, fewer false positives. Lower (1-2) = many more detections, most of them likely noise.">minNeighbors</label>
-          <input id="small-min-neighbors" type="number" value="2">
+          <input id="small-min-neighbors" type="number" step="1" min="1" value="2">
         </div>
         <div class="param-row">
-          <label title="Smallest detection window size, in pixels (used for both width and height - shakehole cascades were trained on square patches).">minSize</label>
-          <input id="small-min-size" type="number" value="2">
+          <label title="Smallest detection window size, in pixels (used for both width and height - shakehole cascades were trained on square patches). Both cascades were trained on 20x20 windows, so values below 20 are clamped up by OpenCV and have no effect.">minSize</label>
+          <input id="small-min-size" type="number" step="1" min="20" value="20">
         </div>
         <div class="param-row">
-          <label title="Largest detection window size, in pixels (used for both width and height).">maxSize</label>
-          <input id="small-max-size" type="number" value="49">
+          <label title="Largest detection window size, in pixels (used for both width and height). Must be at least minSize.">maxSize</label>
+          <input id="small-max-size" type="number" step="1" min="20" value="49">
         </div>
       </div>
       <button id="reset-params-btn" type="button">Reset to defaults</button>
@@ -165,6 +165,40 @@
       return Number(document.getElementById(id).value);
     }
 
+    // Clamps every numeric param field to its declared min= (and, for
+    // maxSize, to be no smaller than that cascade's current minSize) as soon
+    // as the user finishes editing it, rather than only rejecting at submit
+    // time - e.g. a scaleFactor of 1 (or less) is invalid for
+    // detectMultiScale, and a minSize below 20 is silently clamped up by
+    // OpenCV anyway since both cascades were trained on 20x20 windows.
+    function clampParamInput(input) {
+      const min = input.min !== '' ? Number(input.min) : null;
+      let value = Number(input.value);
+      if (Number.isNaN(value)) value = min ?? 0;
+      if (min !== null && value < min) value = min;
+      input.value = value;
+    }
+
+    for (const prefix of ['large', 'small']) {
+      const minSizeInput = document.getElementById(`${prefix}-min-size`);
+      const maxSizeInput = document.getElementById(`${prefix}-max-size`);
+      for (const id of [
+        `${prefix}-scale-factor`, `${prefix}-min-neighbors`, `${prefix}-min-size`, `${prefix}-max-size`,
+      ]) {
+        document.getElementById(id).addEventListener('change', (e) => clampParamInput(e.target));
+      }
+      minSizeInput.addEventListener('change', () => {
+        if (Number(maxSizeInput.value) < Number(minSizeInput.value)) {
+          maxSizeInput.value = minSizeInput.value;
+        }
+      });
+      maxSizeInput.addEventListener('change', () => {
+        if (Number(maxSizeInput.value) < Number(minSizeInput.value)) {
+          maxSizeInput.value = minSizeInput.value;
+        }
+      });
+    }
+
     function updateCascadeToggleUi() {
       largeEnabled.closest('.param-group').classList.toggle('disabled', !largeEnabled.checked);
       smallEnabled.closest('.param-group').classList.toggle('disabled', !smallEnabled.checked);
@@ -199,7 +233,7 @@
     // the original project's hand-tuned values.
     const DEFAULT_CASCADE_PARAMS = {
       large: { scaleFactor: 1.9, minNeighbors: 20, minSize: 50, maxSize: 150 },
-      small: { scaleFactor: 2.0, minNeighbors: 2, minSize: 2, maxSize: 49 },
+      small: { scaleFactor: 2.0, minNeighbors: 2, minSize: 20, maxSize: 49 },
     };
 
     document.getElementById('reset-params-btn').addEventListener('click', () => {
