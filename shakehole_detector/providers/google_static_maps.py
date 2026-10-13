@@ -40,8 +40,20 @@ class GoogleStaticMapsProvider(ImageProvider):
         )
         if not response.ok:
             # Google returns the real reason (invalid key, API not enabled,
-            # over quota, referrer/IP restricted, etc.) in the response body.
-            raise ProviderError(
-                f"Google Static Maps request failed (HTTP {response.status_code}): {response.text.strip()[:500]}"
-            )
+            # over quota, referrer/IP restricted, etc.) as text/JSON for most
+            # errors, but for some failures (e.g. daily quota exceeded) it
+            # returns a binary "error" image instead - dumping that raw into
+            # an exception message produces unreadable garbage, so only
+            # include the body when it's actually text.
+            content_type = response.headers.get("Content-Type", "")
+            if content_type.startswith(("text/", "application/json")):
+                reason = response.text.strip()[:500]
+            else:
+                reason = (
+                    "no further detail returned (likely a quota/billing limit - "
+                    "check your API usage/quota in Google Cloud Console)"
+                    if response.status_code == 403
+                    else f"non-text response ({content_type or 'unknown content type'})"
+                )
+            raise ProviderError(f"Google Static Maps request failed (HTTP {response.status_code}): {reason}")
         return response.content

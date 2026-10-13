@@ -23,10 +23,27 @@ def test_fetch_raises_provider_error_with_reason_on_rejected_request():
     fake_response = Mock(
         ok=False,
         status_code=403,
+        headers={"Content-Type": "application/json"},
         text="This API project is not authorized to use this API.",
     )
     with patch("shakehole_detector.providers.google_static_maps.requests.get", return_value=fake_response):
         with pytest.raises(ProviderError, match="not authorized"):
+            provider.fetch(_tile())
+
+
+def test_fetch_raises_friendly_error_on_binary_error_response():
+    # Google returns a binary PNG "error tile" instead of text/JSON for some
+    # failures (e.g. quota exceeded) - the error message must not dump raw
+    # binary bytes, and should hint it's likely a quota/billing issue.
+    provider = GoogleStaticMapsProvider(api_key="fake-key")
+    fake_response = Mock(
+        ok=False,
+        status_code=403,
+        headers={"Content-Type": "image/png"},
+        content=b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR",
+    )
+    with patch("shakehole_detector.providers.google_static_maps.requests.get", return_value=fake_response):
+        with pytest.raises(ProviderError, match="quota"):
             provider.fetch(_tile())
 
 
