@@ -82,8 +82,13 @@ class ShakeholeDetector:
             self._cascades.append((cascade, label, params_by_label[label].to_kwargs()))
 
     def detect(self, image: np.ndarray) -> list[RawDetection]:
+        # The cascades were trained on greyscale-derived imagery (the original
+        # project saved images as single-channel JPEGs before detection); running
+        # detectMultiScale directly on a BGR image gives it meaningless byte
+        # layout instead of luminance, which silently wrecks accuracy.
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
         detections = []
         for cascade, label, kwargs in self._cascades:
-            for x, y, w, h in cascade.detectMultiScale(image, **kwargs):
+            for x, y, w, h in cascade.detectMultiScale(gray, **kwargs):
                 detections.append(RawDetection(int(x), int(y), int(w), int(h), label))
         return detections

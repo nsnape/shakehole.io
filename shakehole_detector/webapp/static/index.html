@@ -174,10 +174,14 @@
 
         const geojson = await response.json();
         L.geoJSON(geojson, {
-          pointToLayer: (feature, latlng) => L.circleMarker(latlng, {
-            radius: feature.properties.label === 'large' ? 8 : 4,
+          style: (feature) => ({
             color: feature.properties.label === 'large' ? 'magenta' : 'cyan',
-          }).bindPopup(`${feature.properties.label} shakehole, ~${feature.properties.diameter_m}m`),
+            weight: 2,
+            fillOpacity: 0.15,
+          }),
+          onEachFeature: (feature, layer) => {
+            layer.bindPopup(`${feature.properties.label} shakehole, ~${feature.properties.diameter_m}m`);
+          },
         }).addTo(resultsLayer);
 
         statusEl.textContent = `Found ${geojson.features.length} shakehole(s).`;

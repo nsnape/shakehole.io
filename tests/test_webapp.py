@@ -30,7 +30,15 @@ def test_detect_endpoint_returns_geojson(monkeypatch):
     def fake_run_detection(
         min_lat, min_lng, max_lat, max_lng, provider, zoom=None, detector=None, large_params=None, small_params=None
     ):
-        return [Detection(lat=54.1, lng=-2.1, diameter_m=10.0, label="large")]
+        return [
+            Detection(
+                lat=54.1,
+                lng=-2.1,
+                diameter_m=10.0,
+                label="large",
+                bbox=(54.0999, -2.1001, 54.1001, -2.0999),
+            )
+        ]
 
     import shakehole_detector.webapp.app as app_module
 

@@ -26,6 +26,7 @@ class Detection:
     lng: float
     diameter_m: float
     label: str
+    bbox: tuple[float, float, float, float]  # (min_lat, min_lng, max_lat, max_lng)
 
 
 def _meters_per_pixel(lat: float, zoom: int) -> float:
@@ -48,8 +49,16 @@ def _detections_for_tile(tile: Tile, provider: ImageProvider, detector: Shakehol
     for raw in detector.detect(image):
         cx, cy = raw.center
         lat, lng = tile.pixel_to_latlng(cx, cy)
+        corner_a_lat, corner_a_lng = tile.pixel_to_latlng(raw.x, raw.y)
+        corner_b_lat, corner_b_lng = tile.pixel_to_latlng(raw.x + raw.width, raw.y + raw.height)
+        bbox = (
+            min(corner_a_lat, corner_b_lat),
+            min(corner_a_lng, corner_b_lng),
+            max(corner_a_lat, corner_b_lat),
+            max(corner_a_lng, corner_b_lng),
+        )
         diameter_m = raw.width * _meters_per_pixel(lat, tile.zoom)
-        results.append(Detection(lat=lat, lng=lng, diameter_m=diameter_m, label=raw.label))
+        results.append(Detection(lat=lat, lng=lng, diameter_m=diameter_m, label=raw.label, bbox=bbox))
     return results
 
 
@@ -92,18 +101,32 @@ def run_detection(
     all_detections: list[Detection] = []
     for tile in tiles:
         all_detections.extend(_detections_for_tile(tile, provider, detector))
-    return _dedupe(all_detections)
+    deduped = _dedupe(all_detections)
+    # Tiles are snapped to a fixed grid and necessarily extend past the exact
+    # requested bbox; drop anything whose centre falls outside what was asked for.
+    return [d for d in deduped if min_lat <= d.lat <= max_lat and min_lng <= d.lng <= max_lng]
 
 
 def to_geojson(detections: list[Detection]) -> dict:
-    return {
-        "type": "FeatureCollection",
-        "features": [
+    features = []
+    for d in detections:
+        box_min_lat, box_min_lng, box_max_lat, box_max_lng = d.bbox
+        ring = [
+            [box_min_lng, box_min_lat],
+            [box_max_lng, box_min_lat],
+            [box_max_lng, box_max_lat],
+            [box_min_lng, box_max_lat],
+            [box_min_lng, box_min_lat],
+        ]
+        features.append(
             {
                 "type": "Feature",
-                "geometry": {"type": "Point", "coordinates": [d.lng, d.lat]},
-                "properties": {"label": d.label, "diameter_m": round(d.diameter_m, 2)},
+                "geometry": {"type": "Polygon", "coordinates": [ring]},
+                "properties": {
+                    "label": d.label,
+                    "diameter_m": round(d.diameter_m, 2),
+                    "center": [d.lng, d.lat],
+                },
             }
-            for d in detections
-        ],
-    }
+        )
+    return {"type": "FeatureCollection", "features": features}

@@ -5,6 +5,7 @@ from shakehole_detector.detection import RawDetection
 from shakehole_detector.pipeline import (Detection, _dedupe, run_detection,
                                          to_geojson)
 from shakehole_detector.providers.base import ImageProvider, ImageTile
+from shakehole_detector.tiling import TRAINING_ZOOM, tiles_for_bbox
 
 
 class _StubProvider(ImageProvider):
@@ -24,24 +25,32 @@ class _StubDetector:
         return [RawDetection(x=310, y=304, width=20, height=20, label="large")]
 
 
+_DUMMY_BBOX = (54.0, -2.2, 54.0001, -2.1999)
+
+
 def test_dedupe_merges_nearby_same_label_detections():
     detections = [
-        Detection(lat=54.1, lng=-2.1, diameter_m=10, label="large"),
-        Detection(lat=54.1000001, lng=-2.1000001, diameter_m=10, label="large"),  # ~0.1m away
-        Detection(lat=54.2, lng=-2.2, diameter_m=10, label="large"),  # far away
-        Detection(lat=54.1000001, lng=-2.1000001, diameter_m=5, label="small"),  # different label
+        Detection(lat=54.1, lng=-2.1, diameter_m=10, label="large", bbox=_DUMMY_BBOX),
+        Detection(lat=54.1000001, lng=-2.1000001, diameter_m=10, label="large", bbox=_DUMMY_BBOX),  # ~0.1m away
+        Detection(lat=54.2, lng=-2.2, diameter_m=10, label="large", bbox=_DUMMY_BBOX),  # far away
+        Detection(lat=54.1000001, lng=-2.1000001, diameter_m=5, label="small", bbox=_DUMMY_BBOX),  # different label
     ]
     deduped = _dedupe(detections)
     assert len(deduped) == 3
 
 
 def test_run_detection_and_geojson_roundtrip():
-    # A small bbox; the stub detector finds one detection per tile fetched.
+    # Use the exact bounds of a single grid-aligned tile as the requested bbox,
+    # so the stub detector's centred detection is guaranteed to fall inside it
+    # (an arbitrary hand-picked bbox wouldn't necessarily overlap the tile grid).
+    tile = tiles_for_bbox(54.1950, -2.1130, 54.1960, -2.1120, zoom=TRAINING_ZOOM)[0]
+    min_lat, min_lng, max_lat, max_lng = tile.bounds
+
     detections = run_detection(
-        min_lat=54.1950,
-        min_lng=-2.1130,
-        max_lat=54.1960,
-        max_lng=-2.1120,
+        min_lat=min_lat,
+        min_lng=min_lng,
+        max_lat=max_lat,
+        max_lng=max_lng,
         provider=_StubProvider(),
         detector=_StubDetector(),
     )
@@ -52,6 +61,26 @@ def test_run_detection_and_geojson_roundtrip():
     assert geojson["type"] == "FeatureCollection"
     assert len(geojson["features"]) == len(detections)
     feature = geojson["features"][0]
-    assert feature["geometry"]["type"] == "Point"
+    assert feature["geometry"]["type"] == "Polygon"
     assert feature["properties"]["label"] == "large"
     assert "diameter_m" in feature["properties"]
+    assert "center" in feature["properties"]
+
+
+def test_run_detection_drops_detections_outside_requested_bbox():
+    # The grid-aligned tile is bigger than this tiny bbox carved out of one
+    # corner, so the stub's centred detection should be filtered out.
+    tile = tiles_for_bbox(54.1950, -2.1130, 54.1960, -2.1120, zoom=TRAINING_ZOOM)[0]
+    min_lat, min_lng, max_lat, max_lng = tile.bounds
+    tiny_max_lat = min_lat + (max_lat - min_lat) * 0.01
+    tiny_max_lng = min_lng + (max_lng - min_lng) * 0.01
+
+    detections = run_detection(
+        min_lat=min_lat,
+        min_lng=min_lng,
+        max_lat=tiny_max_lat,
+        max_lng=tiny_max_lng,
+        provider=_StubProvider(),
+        detector=_StubDetector(),
+    )
+    assert detections == []
