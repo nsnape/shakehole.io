@@ -8,7 +8,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from shakehole_detector.detection import ShakeholeDetector
+from shakehole_detector.detection import CascadeParams, ShakeholeDetector
 from shakehole_detector.providers.base import ImageProvider
 from shakehole_detector.tiling import USABLE_HEIGHT_PX, Tile, tiles_for_bbox
 
@@ -83,8 +83,10 @@ def run_detection(
     provider: ImageProvider,
     zoom: int | None = None,
     detector: ShakeholeDetector | None = None,
+    large_params: CascadeParams | None = None,
+    small_params: CascadeParams | None = None,
 ) -> list[Detection]:
-    detector = detector or ShakeholeDetector()
+    detector = detector or ShakeholeDetector(large_params=large_params, small_params=small_params)
     tiles = tiles_for_bbox(min_lat, min_lng, max_lat, max_lng, **({"zoom": zoom} if zoom else {}))
 
     all_detections: list[Detection] = []

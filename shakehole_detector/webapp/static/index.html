@@ -15,6 +15,13 @@
     }
     #panel button { width: 100%; padding: 8px; margin-top: 8px; cursor: pointer; }
     #status { margin-top: 8px; font-size: 0.85em; color: #333; white-space: pre-wrap; }
+    details { margin-top: 10px; font-size: 0.82em; }
+    details summary { cursor: pointer; }
+    .param-group { margin-top: 6px; }
+    .param-group h4 { margin: 6px 0 2px; font-size: 0.9em; }
+    .param-row { display: flex; align-items: center; gap: 4px; margin: 2px 0; }
+    .param-row label { flex: 1; }
+    .param-row input { width: 50px; }
   </style>
 </head>
 <body>
@@ -24,6 +31,24 @@
     <p style="font-size:0.85em;">Draw a rectangle, then click Detect.</p>
     <button id="detect-btn" disabled>Detect shakeholes</button>
     <div id="status"></div>
+
+    <details>
+      <summary>Advanced detection settings</summary>
+      <div class="param-group">
+        <h4>Large cascade</h4>
+        <div class="param-row"><label>scaleFactor</label><input id="large-scale-factor" type="number" step="0.1" value="1.9"></div>
+        <div class="param-row"><label>minNeighbors</label><input id="large-min-neighbors" type="number" value="20"></div>
+        <div class="param-row"><label>minSize</label><input id="large-min-size-w" type="number" value="50"><input id="large-min-size-h" type="number" value="50"></div>
+        <div class="param-row"><label>maxSize</label><input id="large-max-size-w" type="number" value="150"><input id="large-max-size-h" type="number" value="150"></div>
+      </div>
+      <div class="param-group">
+        <h4>Small cascade</h4>
+        <div class="param-row"><label>scaleFactor</label><input id="small-scale-factor" type="number" step="0.1" value="2"></div>
+        <div class="param-row"><label>minNeighbors</label><input id="small-min-neighbors" type="number" value="2"></div>
+        <div class="param-row"><label>minSize</label><input id="small-min-size-w" type="number" value="2"><input id="small-min-size-h" type="number" value="2"></div>
+        <div class="param-row"><label>maxSize</label><input id="small-max-size-w" type="number" value="49"><input id="small-max-size-h" type="number" value="49"></div>
+      </div>
+    </details>
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -52,6 +77,19 @@
     const statusEl = document.getElementById('status');
     let currentBounds = null;
 
+    function numVal(id) {
+      return Number(document.getElementById(id).value);
+    }
+
+    function cascadeParams(prefix) {
+      return {
+        scale_factor: numVal(`${prefix}-scale-factor`),
+        min_neighbors: numVal(`${prefix}-min-neighbors`),
+        min_size: [numVal(`${prefix}-min-size-w`), numVal(`${prefix}-min-size-h`)],
+        max_size: [numVal(`${prefix}-max-size-w`), numVal(`${prefix}-max-size-h`)],
+      };
+    }
+
     map.on(L.Draw.Event.CREATED, (e) => {
       drawnItems.clearLayers();
       drawnItems.addLayer(e.layer);
@@ -75,6 +113,8 @@
             min_lng: currentBounds.getWest(),
             max_lat: currentBounds.getNorth(),
             max_lng: currentBounds.getEast(),
+            large_params: cascadeParams('large'),
+            small_params: cascadeParams('small'),
           }),
         });
 

@@ -6,6 +6,8 @@ import json
 
 import typer
 
+from shakehole_detector.detection import (DEFAULT_LARGE_PARAMS,
+                                          DEFAULT_SMALL_PARAMS, CascadeParams)
 from shakehole_detector.pipeline import run_detection, to_geojson
 from shakehole_detector.providers import PROVIDERS
 from shakehole_detector.tiling import TRAINING_ZOOM
@@ -23,13 +25,49 @@ def detect(
     provider_name: str = typer.Option("google", "--provider", help=f"One of: {', '.join(PROVIDERS)}"),
     api_key: str = typer.Option(None, help="Imagery provider API key (falls back to env var)"),
     zoom: int = typer.Option(TRAINING_ZOOM, help="Imagery zoom level (18 matches the trained cascades)"),
+    large_scale_factor: float = typer.Option(
+        DEFAULT_LARGE_PARAMS.scale_factor, help="'Large' cascade: detectMultiScale scaleFactor"
+    ),
+    large_min_neighbors: int = typer.Option(
+        DEFAULT_LARGE_PARAMS.min_neighbors, help="'Large' cascade: detectMultiScale minNeighbors"
+    ),
+    large_min_size: tuple[int, int] = typer.Option(
+        DEFAULT_LARGE_PARAMS.min_size, help="'Large' cascade: detectMultiScale minSize (width height)"
+    ),
+    large_max_size: tuple[int, int] = typer.Option(
+        DEFAULT_LARGE_PARAMS.max_size, help="'Large' cascade: detectMultiScale maxSize (width height)"
+    ),
+    small_scale_factor: float = typer.Option(
+        DEFAULT_SMALL_PARAMS.scale_factor, help="'Small' cascade: detectMultiScale scaleFactor"
+    ),
+    small_min_neighbors: int = typer.Option(
+        DEFAULT_SMALL_PARAMS.min_neighbors, help="'Small' cascade: detectMultiScale minNeighbors"
+    ),
+    small_min_size: tuple[int, int] = typer.Option(
+        DEFAULT_SMALL_PARAMS.min_size, help="'Small' cascade: detectMultiScale minSize (width height)"
+    ),
+    small_max_size: tuple[int, int] = typer.Option(
+        DEFAULT_SMALL_PARAMS.max_size, help="'Small' cascade: detectMultiScale maxSize (width height)"
+    ),
 ):
     if provider_name not in PROVIDERS:
         raise typer.BadParameter(f"Unknown provider '{provider_name}'. Choose from: {', '.join(PROVIDERS)}")
 
     provider = PROVIDERS[provider_name](api_key=api_key) if api_key else PROVIDERS[provider_name]()
 
-    detections = run_detection(min_lat, min_lng, max_lat, max_lng, provider=provider, zoom=zoom)
+    large_params = CascadeParams(large_scale_factor, large_min_neighbors, large_min_size, large_max_size)
+    small_params = CascadeParams(small_scale_factor, small_min_neighbors, small_min_size, small_max_size)
+
+    detections = run_detection(
+        min_lat,
+        min_lng,
+        max_lat,
+        max_lng,
+        provider=provider,
+        zoom=zoom,
+        large_params=large_params,
+        small_params=small_params,
+    )
     with open(output, "w") as f:
         json.dump(to_geojson(detections), f, indent=2)
 

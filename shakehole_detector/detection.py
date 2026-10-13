@@ -2,7 +2,9 @@
 
 Detection parameters (scaleFactor/minNeighbors/min-max size) are carried over
 from the original ``combined_detector.py`` script, which tuned them by hand
-against these specific cascades.
+against these specific cascades. They're exposed as overridable ``CascadeParams``
+(with those original values as defaults) rather than being fixed in code, since
+they often need retuning per area/imagery.
 """
 
 from __future__ import annotations
@@ -15,19 +17,33 @@ import numpy as np
 
 _CASCADES_PACKAGE = "shakehole_detector.cascades"
 
-# (cascade filename, label, detectMultiScale kwargs)
-_CASCADE_CONFIG = [
-    (
-        "cascade_8_s12_pos733.xml",
-        "large",
-        dict(scaleFactor=1.9, minNeighbors=20, minSize=(50, 50), maxSize=(150, 150)),
-    ),
-    (
-        "cascade_8_s19_pos600.xml",
-        "small",
-        dict(scaleFactor=2, minNeighbors=2, minSize=(2, 2), maxSize=(49, 49)),
-    ),
-]
+_CASCADE_FILES = {
+    "large": "cascade_8_s12_pos733.xml",
+    "small": "cascade_8_s19_pos600.xml",
+}
+
+
+@dataclass(frozen=True)
+class CascadeParams:
+    """Tunable ``detectMultiScale`` parameters for one cascade."""
+
+    scale_factor: float
+    min_neighbors: int
+    min_size: tuple[int, int]
+    max_size: tuple[int, int]
+
+    def to_kwargs(self) -> dict:
+        return dict(
+            scaleFactor=self.scale_factor,
+            minNeighbors=self.min_neighbors,
+            minSize=self.min_size,
+            maxSize=self.max_size,
+        )
+
+
+# Original hand-tuned values from the old project's combined_detector.py.
+DEFAULT_LARGE_PARAMS = CascadeParams(scale_factor=1.9, min_neighbors=20, min_size=(50, 50), max_size=(150, 150))
+DEFAULT_SMALL_PARAMS = CascadeParams(scale_factor=2.0, min_neighbors=2, min_size=(2, 2), max_size=(49, 49))
 
 
 @dataclass(frozen=True)
@@ -48,14 +64,22 @@ class RawDetection:
 class ShakeholeDetector:
     """Loads both bundled cascades and runs them over a tile image."""
 
-    def __init__(self):
+    def __init__(
+        self,
+        large_params: CascadeParams | None = None,
+        small_params: CascadeParams | None = None,
+    ):
+        params_by_label = {
+            "large": large_params or DEFAULT_LARGE_PARAMS,
+            "small": small_params or DEFAULT_SMALL_PARAMS,
+        }
         self._cascades = []
-        for filename, label, kwargs in _CASCADE_CONFIG:
+        for label, filename in _CASCADE_FILES.items():
             with importlib.resources.path(_CASCADES_PACKAGE, filename) as cascade_path:
                 cascade = cv2.CascadeClassifier(str(cascade_path))
             if cascade.empty():
                 raise RuntimeError(f"Failed to load cascade: {filename}")
-            self._cascades.append((cascade, label, kwargs))
+            self._cascades.append((cascade, label, params_by_label[label].to_kwargs()))
 
     def detect(self, image: np.ndarray) -> list[RawDetection]:
         detections = []

@@ -94,6 +94,21 @@ This downloads the minimal set of non-overlapping imagery tiles covering the
 box, runs both the "large" and "small" shakehole cascades over each, and
 writes detections (lat/lng + estimated diameter) as a GeoJSON file.
 
+### Tuning detection sensitivity
+
+Each cascade's `detectMultiScale` parameters (`scaleFactor`, `minNeighbors`,
+`minSize`, `maxSize`) are hardcoded in the original project and had to be
+hand-tuned per run. They're exposed here as CLI flags, defaulting to the
+original tuned values:
+```
+shakehole detect --min-lat 54.1950 --min-lng -2.1130 --max-lat 54.1960 --max-lng -2.1120 \
+  --large-scale-factor 1.9 --large-min-neighbors 20 --large-min-size 50 50 --large-max-size 150 150 \
+  --small-scale-factor 2.0 --small-min-neighbors 2 --small-min-size 2 2 --small-max-size 49 49
+```
+Run `shakehole detect --help` for the full list. The same parameters are
+available as `large_params`/`small_params` fields on the `/api/detect` web
+endpoint, and as an "Advanced detection settings" panel in the web UI.
+
 ## Architecture
 
 * `shakehole_detector/providers/` — pluggable imagery sources (`ImageProvider`

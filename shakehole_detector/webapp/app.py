@@ -14,6 +14,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from shakehole_detector.detection import (DEFAULT_LARGE_PARAMS,
+                                          DEFAULT_SMALL_PARAMS, CascadeParams)
 from shakehole_detector.pipeline import run_detection, to_geojson
 from shakehole_detector.providers import PROVIDERS
 from shakehole_detector.tiling import TRAINING_ZOOM
@@ -24,6 +26,16 @@ app = FastAPI(title="Shakehole Detector (local)")
 app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
 
 
+class CascadeParamsRequest(BaseModel):
+    scale_factor: float
+    min_neighbors: int
+    min_size: tuple[int, int]
+    max_size: tuple[int, int]
+
+    def to_cascade_params(self) -> CascadeParams:
+        return CascadeParams(self.scale_factor, self.min_neighbors, self.min_size, self.max_size)
+
+
 class DetectRequest(BaseModel):
     min_lat: float
     min_lng: float
@@ -31,6 +43,18 @@ class DetectRequest(BaseModel):
     max_lng: float
     provider: str = "google"
     zoom: int = TRAINING_ZOOM
+    large_params: CascadeParamsRequest = CascadeParamsRequest(
+        scale_factor=DEFAULT_LARGE_PARAMS.scale_factor,
+        min_neighbors=DEFAULT_LARGE_PARAMS.min_neighbors,
+        min_size=DEFAULT_LARGE_PARAMS.min_size,
+        max_size=DEFAULT_LARGE_PARAMS.max_size,
+    )
+    small_params: CascadeParamsRequest = CascadeParamsRequest(
+        scale_factor=DEFAULT_SMALL_PARAMS.scale_factor,
+        min_neighbors=DEFAULT_SMALL_PARAMS.min_neighbors,
+        min_size=DEFAULT_SMALL_PARAMS.min_size,
+        max_size=DEFAULT_SMALL_PARAMS.max_size,
+    )
 
 
 @app.get("/")
@@ -55,6 +79,8 @@ def detect(request: DetectRequest) -> dict:
             request.max_lng,
             provider=provider,
             zoom=request.zoom,
+            large_params=request.large_params.to_cascade_params(),
+            small_params=request.small_params.to_cascade_params(),
         )
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
