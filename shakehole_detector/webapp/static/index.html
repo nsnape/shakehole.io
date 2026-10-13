@@ -28,6 +28,7 @@
     .param-row select { width: auto; flex: 1; }
     .provider-row label { flex: 0 0 auto; white-space: nowrap; }
     .provider-row select { min-width: 0; }
+    .param-row input.invalid { border: 2px solid #d33; background: #fee; }
     #reset-params-btn { width: auto; padding: 4px 8px; margin: 8px 0 0; font-size: 0.85em; }
   </style>
 </head>
@@ -165,46 +166,58 @@
       return Number(document.getElementById(id).value);
     }
 
-    // Clamps every numeric param field to its declared min= (and, for
-    // maxSize, to be no smaller than that cascade's current minSize) as soon
-    // as the user finishes editing it, rather than only rejecting at submit
-    // time - e.g. a scaleFactor of 1 (or less) is invalid for
-    // detectMultiScale, and a minSize below 20 is silently clamped up by
-    // OpenCV anyway since both cascades were trained on 20x20 windows.
-    function clampParamInput(input) {
-      const min = input.min !== '' ? Number(input.min) : null;
-      let value = Number(input.value);
-      if (Number.isNaN(value)) value = min ?? 0;
-      if (min !== null && value < min) value = min;
-      input.value = value;
+    // Never silently rewrites what the user typed - instead flags an
+    // out-of-range value (scaleFactor must be >1 for detectMultiScale,
+    // minSize below 20 is a no-op since both cascades were trained on 20x20
+    // windows, maxSize must be >= minSize) by marking the field invalid and
+    // showing the browser's native validation popup, and keeps the Detect
+    // button disabled until every field is valid.
+    const ALL_PARAM_IDS = ['large', 'small'].flatMap((p) => (
+      [`${p}-scale-factor`, `${p}-min-neighbors`, `${p}-min-size`, `${p}-max-size`]
+    ));
+
+    function refreshParamValidity() {
+      for (const prefix of ['large', 'small']) {
+        const minSizeInput = document.getElementById(`${prefix}-min-size`);
+        const maxSizeInput = document.getElementById(`${prefix}-max-size`);
+        maxSizeInput.setCustomValidity(
+          Number(maxSizeInput.value) < Number(minSizeInput.value)
+            ? 'maxSize must be greater than or equal to minSize.' : '',
+        );
+      }
+      for (const id of ALL_PARAM_IDS) {
+        const input = document.getElementById(id);
+        input.classList.toggle('invalid', !input.checkValidity());
+      }
+      updateCascadeToggleUi();
     }
 
-    for (const prefix of ['large', 'small']) {
-      const minSizeInput = document.getElementById(`${prefix}-min-size`);
-      const maxSizeInput = document.getElementById(`${prefix}-max-size`);
-      for (const id of [
-        `${prefix}-scale-factor`, `${prefix}-min-neighbors`, `${prefix}-min-size`, `${prefix}-max-size`,
-      ]) {
-        document.getElementById(id).addEventListener('change', (e) => clampParamInput(e.target));
-      }
-      minSizeInput.addEventListener('change', () => {
-        if (Number(maxSizeInput.value) < Number(minSizeInput.value)) {
-          maxSizeInput.value = minSizeInput.value;
-        }
-      });
-      maxSizeInput.addEventListener('change', () => {
-        if (Number(maxSizeInput.value) < Number(minSizeInput.value)) {
-          maxSizeInput.value = minSizeInput.value;
-        }
+    function anyParamInvalid() {
+      return ALL_PARAM_IDS.some((id) => document.getElementById(id).classList.contains('invalid'));
+    }
+
+    for (const id of ALL_PARAM_IDS) {
+      const input = document.getElementById(id);
+      input.addEventListener('input', refreshParamValidity);
+      input.addEventListener('blur', () => {
+        if (!input.checkValidity()) input.reportValidity();
       });
     }
+    refreshParamValidity();
 
     function updateCascadeToggleUi() {
       largeEnabled.closest('.param-group').classList.toggle('disabled', !largeEnabled.checked);
       smallEnabled.closest('.param-group').classList.toggle('disabled', !smallEnabled.checked);
       const anyEnabled = largeEnabled.checked || smallEnabled.checked;
-      detectBtn.disabled = !anyEnabled || !currentBounds;
-      detectBtn.title = anyEnabled ? '' : 'Enable at least one of the large/small cascades to detect.';
+      const invalid = anyParamInvalid();
+      detectBtn.disabled = !anyEnabled || !currentBounds || invalid;
+      if (!anyEnabled) {
+        detectBtn.title = 'Enable at least one of the large/small cascades to detect.';
+      } else if (invalid) {
+        detectBtn.title = 'Fix the highlighted invalid detection setting(s) before detecting.';
+      } else {
+        detectBtn.title = '';
+      }
     }
     largeEnabled.addEventListener('change', updateCascadeToggleUi);
     smallEnabled.addEventListener('change', updateCascadeToggleUi);
