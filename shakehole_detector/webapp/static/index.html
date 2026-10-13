@@ -19,9 +19,12 @@
     details summary { cursor: pointer; }
     .param-group { margin-top: 6px; }
     .param-group h4 { margin: 6px 0 2px; font-size: 0.9em; }
+    .param-group h4 label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+    .param-group.disabled { opacity: 0.45; }
     .param-row { display: flex; align-items: center; gap: 4px; margin: 2px 0; }
     .param-row label { flex: 1; cursor: help; border-bottom: 1px dotted #888; }
-    .param-row input { width: 60px; }
+    .param-row input, .param-row select { width: 60px; }
+    .param-row select { width: auto; flex: 1; }
     #reset-params-btn { width: auto; padding: 4px 8px; margin: 8px 0 0; font-size: 0.85em; }
   </style>
 </head>
@@ -31,6 +34,13 @@
     <strong>Shakehole Detector</strong>
     <p style="font-size:0.85em;">Click "Draw area", then drag a rectangle on the map.</p>
     <button id="draw-btn">Draw area</button>
+    <div class="param-row" style="margin-top:8px;">
+      <label for="provider-select" title="Which imagery source to fetch and analyse. The cascades were trained only on Google imagery, so Esri results are experimental.">Imagery source</label>
+      <select id="provider-select" style="flex:1;">
+        <option value="google">Google Static Maps</option>
+        <option value="esri">Esri (no key needed, experimental)</option>
+      </select>
+    </div>
     <button id="preview-btn" disabled>Preview imagery</button>
     <button id="detect-btn" disabled>Detect shakeholes</button>
     <p style="font-size:0.8em; margin: 8px 0 0;">
@@ -42,7 +52,7 @@
     <details>
       <summary>Advanced detection settings</summary>
       <div class="param-group">
-        <h4>Large cascade</h4>
+        <h4><label><input type="checkbox" id="large-enabled" checked> Large cascade</label></h4>
         <div class="param-row">
           <label title="How much the image shrinks at each search step. Keep this small (roughly 1.05-2.5) - large values (e.g. 20+) skip almost all scales and produce noisy, meaningless results.">scaleFactor</label>
           <input id="large-scale-factor" type="number" step="0.1" value="1.9">
@@ -61,7 +71,7 @@
         </div>
       </div>
       <div class="param-group">
-        <h4>Small cascade</h4>
+        <h4><label><input type="checkbox" id="small-enabled" checked> Small cascade</label></h4>
         <div class="param-row">
           <label title="How much the image shrinks at each search step. Keep this small (roughly 1.05-2.5) - large values (e.g. 20+) skip almost all scales and produce noisy, meaningless results.">scaleFactor</label>
           <input id="small-scale-factor" type="number" step="0.1" value="2">
@@ -93,11 +103,10 @@
       maxZoom: 19,
     }).addTo(map);
 
-    // Free, no-API-key satellite imagery, for visual reference only (not what
-    // the cascades actually run on - that's always fetched from Google
-    // server-side, regardless of which basemap layer is selected here). Use
-    // the "Preview imagery" button to see the real Google imagery the
-    // detector will analyse for your drawn box.
+    // Free, no-API-key satellite imagery. Also selectable as a detection
+    // imagery source via the "Imagery source" dropdown (experimental - the
+    // cascades were trained only on Google imagery). Use "Preview imagery"
+    // to see exactly what the selected source will analyse for your box.
     const esriSatelliteLayer = L.tileLayer(
       'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
       { attribution: 'Tiles &copy; Esri', maxZoom: 19 },
@@ -110,13 +119,16 @@
           'Satellite (Esri, no key needed)': esriSatelliteLayer,
         },
         null,
-        { position: 'bottomleft' }, // top-right is covered by #panel; top-left is the draw/zoom toolbar
+        { position: 'bottomleft' },
       )
       .addTo(map);
 
     const drawnItems = new L.FeatureGroup();
     map.addLayer(drawnItems);
 
+    // Only used for its rectangle-draw options/handler below; not added to
+    // the map as a visible control since the "Draw area" button (and
+    // re-drawing to replace the current box) already covers that workflow.
     const drawControl = new L.Control.Draw({
       draw: {
         rectangle: true,
@@ -124,7 +136,6 @@
       },
       edit: { featureGroup: drawnItems },
     });
-    map.addControl(drawControl);
 
     // The default Leaflet.draw toolbar icon is small/unlabelled and easy to
     // miss, so also offer an explicit button that starts rectangle drawing.
@@ -138,11 +149,25 @@
     const previewBtn = document.getElementById('preview-btn');
     const detectBtn = document.getElementById('detect-btn');
     const statusEl = document.getElementById('status');
+    const providerSelect = document.getElementById('provider-select');
+    const largeEnabled = document.getElementById('large-enabled');
+    const smallEnabled = document.getElementById('small-enabled');
     let currentBounds = null;
 
     function numVal(id) {
       return Number(document.getElementById(id).value);
     }
+
+    function updateCascadeToggleUi() {
+      largeEnabled.closest('.param-group').classList.toggle('disabled', !largeEnabled.checked);
+      smallEnabled.closest('.param-group').classList.toggle('disabled', !smallEnabled.checked);
+      const anyEnabled = largeEnabled.checked || smallEnabled.checked;
+      detectBtn.disabled = !anyEnabled || !currentBounds;
+      detectBtn.title = anyEnabled ? '' : 'Enable at least one of the large/small cascades to detect.';
+    }
+    largeEnabled.addEventListener('change', updateCascadeToggleUi);
+    smallEnabled.addEventListener('change', updateCascadeToggleUi);
+    updateCascadeToggleUi();
 
     async function errorMessage(response) {
       const text = await response.text();
@@ -184,7 +209,7 @@
       drawnItems.addLayer(e.layer);
       currentBounds = e.layer.getBounds();
       previewBtn.disabled = false;
-      detectBtn.disabled = false;
+      updateCascadeToggleUi();
       statusEl.textContent = '';
       previewLayer.clearLayers();
     });
@@ -203,6 +228,7 @@
             min_lng: currentBounds.getWest(),
             max_lat: currentBounds.getNorth(),
             max_lng: currentBounds.getEast(),
+            provider: providerSelect.value,
           }),
         });
 
@@ -240,6 +266,9 @@
             min_lng: currentBounds.getWest(),
             max_lat: currentBounds.getNorth(),
             max_lng: currentBounds.getEast(),
+            provider: providerSelect.value,
+            large_enabled: largeEnabled.checked,
+            small_enabled: smallEnabled.checked,
             large_params: cascadeParams('large'),
             small_params: cascadeParams('small'),
           }),

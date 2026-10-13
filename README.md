@@ -85,6 +85,10 @@ Static Maps imagery at zoom 18 — other imagery sources are not yet validated):
 set GOOGLE_MAPS_API_KEY=your-key-here
 ```
 
+An Esri World Imagery provider is also available (`--provider esri`), free
+and requiring no API key — useful for experimenting, but since the cascades
+were only trained on Google imagery, treat its detection accuracy as unverified.
+
 Run a detection over a bounding box:
 ```
 shakehole detect --min-lat 54.1950 --min-lng -2.1130 --max-lat 54.1960 --max-lng -2.1120 --output shakeholes.geojson
@@ -120,8 +124,10 @@ endpoint, and as an "Advanced detection settings" panel in the web UI.
 ## Architecture
 
 * `shakehole_detector/providers/` — pluggable imagery sources (`ImageProvider`
-  interface). Only `GoogleStaticMapsProvider` is implemented today; add new
-  providers here without touching tiling/detection/pipeline code.
+  interface). `GoogleStaticMapsProvider` (the cascades' training source) and
+  `EsriWorldImageryProvider` (free, no key, unvalidated accuracy) are
+  implemented today; add new providers here without touching
+  tiling/detection/pipeline code.
 * `shakehole_detector/tiling.py` — deterministic, overlap-free tiling over a
   bounding box using standard Web Mercator math (replaces the old project's
   hardcoded, latitude-locked "snap grid").
@@ -149,11 +155,25 @@ publicly; keep `--host` as the default `127.0.0.1`.
 ### Basemap layers
 
 Use the layers control (bottom-left of the map) to switch what's shown while
-you draw the box — this is just a visual aid and never changes what imagery
-detection actually runs on (always Google Static Maps, fetched server-side):
+you draw the box — this is purely a visual aid for drawing and never changes
+what imagery detection runs on:
 * **Street (OpenStreetMap)** — default, no key needed.
 * **Satellite (Esri, no key needed)** — free satellite imagery, a reasonable
   visual stand-in for what the detector sees.
+
+Separately, the **"Imagery source"** dropdown above the Preview/Detect
+buttons controls which provider is actually fetched and analysed — **Google
+Static Maps** (default, matches what the cascades were trained on) or **Esri**
+(free, no key needed, but unvalidated accuracy since the cascades were never
+trained on it). "Preview imagery" always shows the imagery from whichever
+source is currently selected there.
+
+### Enabling/disabling detectors
+
+Each of the "large" and "small" cascades has its own checkbox in "Advanced
+detection settings" (checked by default). Untick one to run detection with
+only the other — useful if one cascade is producing too many false positives
+for a given area, or you just want a faster, single-cascade run.
 
 ### Previewing the real detection imagery
 

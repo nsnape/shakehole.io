@@ -162,8 +162,11 @@ def run_detection(
     detector: ShakeholeDetector | None = None,
     large_params: CascadeParams | None = None,
     small_params: CascadeParams | None = None,
+    enabled_labels: set[str] | None = None,
 ) -> list[Detection]:
-    detector = detector or ShakeholeDetector(large_params=large_params, small_params=small_params)
+    detector = detector or ShakeholeDetector(
+        large_params=large_params, small_params=small_params, enabled_labels=enabled_labels
+    )
     tiles = tiles_for_bbox(min_lat, min_lng, max_lat, max_lng, **({"zoom": zoom} if zoom else {}))
     images = _fetch_tiles_concurrently(tiles, provider)
 

@@ -32,3 +32,15 @@ def test_custom_params_are_applied_to_cascades():
     kwargs_by_label = {label: kwargs for _, label, kwargs in detector._cascades}
     assert kwargs_by_label["large"] == large.to_kwargs()
     assert kwargs_by_label["small"] == small.to_kwargs()
+
+
+def test_enabled_labels_restricts_which_cascades_load():
+    detector = ShakeholeDetector(enabled_labels={"small"})
+    labels = {label for _, label, _ in detector._cascades}
+    assert labels == {"small"}
+
+
+def test_enabled_labels_defaults_to_both():
+    detector = ShakeholeDetector()
+    labels = {label for _, label, _ in detector._cascades}
+    assert labels == {"large", "small"}

@@ -3,6 +3,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from shakehole_detector.providers.base import ImageTile, ProviderError
+from shakehole_detector.providers.esri_world_imagery import EsriWorldImageryProvider
 from shakehole_detector.providers.google_static_maps import GoogleStaticMapsProvider
 
 
@@ -26,4 +27,22 @@ def test_fetch_raises_provider_error_with_reason_on_rejected_request():
     )
     with patch("shakehole_detector.providers.google_static_maps.requests.get", return_value=fake_response):
         with pytest.raises(ProviderError, match="not authorized"):
+            provider.fetch(_tile())
+
+
+def test_esri_fetch_returns_bytes_on_success():
+    provider = EsriWorldImageryProvider()
+    fake_response = Mock(ok=True, content=b"fake-esri-image-bytes")
+    with patch(
+        "shakehole_detector.providers.esri_world_imagery.requests.get", return_value=fake_response
+    ) as mock_get:
+        assert provider.fetch(_tile()) == b"fake-esri-image-bytes"
+        assert mock_get.call_args.kwargs["params"]["size"] == "640,640"
+
+
+def test_esri_fetch_raises_provider_error_on_rejected_request():
+    provider = EsriWorldImageryProvider()
+    fake_response = Mock(ok=False, status_code=500, text="Internal Server Error")
+    with patch("shakehole_detector.providers.esri_world_imagery.requests.get", return_value=fake_response):
+        with pytest.raises(ProviderError, match="Esri World Imagery"):
             provider.fetch(_tile())

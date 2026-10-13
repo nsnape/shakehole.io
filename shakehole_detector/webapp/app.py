@@ -52,6 +52,8 @@ class CascadeParamsRequest(BaseModel):
 
 
 class DetectRequest(BBoxRequest):
+    large_enabled: bool = True
+    small_enabled: bool = True
     large_params: CascadeParamsRequest = CascadeParamsRequest(
         scale_factor=DEFAULT_LARGE_PARAMS.scale_factor,
         min_neighbors=DEFAULT_LARGE_PARAMS.min_neighbors,
@@ -82,7 +84,11 @@ def index() -> FileResponse:
 
 @app.post("/api/detect")
 def detect(request: DetectRequest) -> dict:
+    if not request.large_enabled and not request.small_enabled:
+        raise HTTPException(400, "Select at least one detector (large or small).")
+
     provider = _build_provider(request.provider)
+    enabled_labels = {label for label, on in [("large", request.large_enabled), ("small", request.small_enabled)] if on}
     try:
         detections = run_detection(
             request.min_lat,
@@ -93,6 +99,7 @@ def detect(request: DetectRequest) -> dict:
             zoom=request.zoom,
             large_params=request.large_params.to_cascade_params(),
             small_params=request.small_params.to_cascade_params(),
+            enabled_labels=enabled_labels,
         )
     except (ValueError, ProviderError) as e:
         raise HTTPException(400, str(e)) from e

@@ -68,13 +68,17 @@ class ShakeholeDetector:
         self,
         large_params: CascadeParams | None = None,
         small_params: CascadeParams | None = None,
+        enabled_labels: set[str] | None = None,
     ):
+        enabled_labels = enabled_labels if enabled_labels is not None else set(_CASCADE_FILES)
         params_by_label = {
             "large": large_params or DEFAULT_LARGE_PARAMS,
             "small": small_params or DEFAULT_SMALL_PARAMS,
         }
         self._cascades = []
         for label, filename in _CASCADE_FILES.items():
+            if label not in enabled_labels:
+                continue
             with importlib.resources.path(_CASCADES_PACKAGE, filename) as cascade_path:
                 cascade = cv2.CascadeClassifier(str(cascade_path))
             if cascade.empty():

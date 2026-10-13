@@ -44,7 +44,16 @@ def test_preview_endpoint_requires_api_key(monkeypatch):
 
 def test_detect_endpoint_returns_geojson(monkeypatch):
     def fake_run_detection(
-        min_lat, min_lng, max_lat, max_lng, provider, zoom=None, detector=None, large_params=None, small_params=None
+        min_lat,
+        min_lng,
+        max_lat,
+        max_lng,
+        provider,
+        zoom=None,
+        detector=None,
+        large_params=None,
+        small_params=None,
+        enabled_labels=None,
     ):
         return [
             Detection(
@@ -71,6 +80,62 @@ def test_detect_endpoint_returns_geojson(monkeypatch):
     assert body["type"] == "FeatureCollection"
     assert len(body["features"]) == 1
     assert body["features"][0]["properties"]["label"] == "large"
+
+
+def test_detect_endpoint_rejects_both_detectors_disabled(monkeypatch):
+    monkeypatch.setenv("GOOGLE_MAPS_API_KEY", "fake-key-for-test")
+    response = client.post(
+        "/api/detect",
+        json={
+            "min_lat": 54.0,
+            "min_lng": -2.2,
+            "max_lat": 54.2,
+            "max_lng": -2.0,
+            "large_enabled": False,
+            "small_enabled": False,
+        },
+    )
+    assert response.status_code == 400
+    assert "at least one detector" in response.json()["detail"]
+
+
+def test_detect_endpoint_passes_enabled_labels_to_pipeline(monkeypatch):
+    captured = {}
+
+    def fake_run_detection(
+        min_lat,
+        min_lng,
+        max_lat,
+        max_lng,
+        provider,
+        zoom=None,
+        detector=None,
+        large_params=None,
+        small_params=None,
+        enabled_labels=None,
+    ):
+        captured["enabled_labels"] = enabled_labels
+        return []
+
+    import shakehole_detector.webapp.app as app_module
+
+    monkeypatch.setattr(app_module, "run_detection", fake_run_detection)
+    monkeypatch.setenv("GOOGLE_MAPS_API_KEY", "fake-key-for-test")
+
+    response = client.post(
+        "/api/detect",
+        json={
+            "min_lat": 54.0,
+            "min_lng": -2.2,
+            "max_lat": 54.2,
+            "max_lng": -2.0,
+            "large_enabled": False,
+            "small_enabled": True,
+        },
+    )
+
+    assert response.status_code == 200
+    assert captured["enabled_labels"] == {"small"}
 
 
 def test_detect_endpoint_rejects_unknown_provider():
@@ -110,7 +175,16 @@ def test_detect_endpoint_rejects_oversized_area_as_400_not_bare_500(monkeypatch)
 
 def test_detect_endpoint_surfaces_provider_error_as_400_not_bare_500(monkeypatch):
     def fake_run_detection(
-        min_lat, min_lng, max_lat, max_lng, provider, zoom=None, detector=None, large_params=None, small_params=None
+        min_lat,
+        min_lng,
+        max_lat,
+        max_lng,
+        provider,
+        zoom=None,
+        detector=None,
+        large_params=None,
+        small_params=None,
+        enabled_labels=None,
     ):
         raise ProviderError("Google Static Maps request failed (HTTP 403): not authorized")
 
