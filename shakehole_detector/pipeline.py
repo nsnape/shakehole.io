@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import math
 from dataclasses import dataclass
 
@@ -19,6 +20,12 @@ _EQUATOR_METERS_PER_PIXEL_ZOOM0 = 156543.03392
 # Minimum separation (in metres) below which two detections of the same label
 # are considered the same shakehole, picked up twice across adjacent tiles.
 _DEDUPE_DISTANCE_M = 5.0
+
+# Tile fetches are network I/O bound (one Google Static Maps request each),
+# so fetching several at once is a straightforward, large speedup for boxes
+# spanning more than one tile. 8 is a conservative cap to avoid hammering the
+# API with bursts on very large boxes.
+_MAX_CONCURRENT_FETCHES = 8
 
 
 @dataclass(frozen=True)
@@ -43,9 +50,27 @@ def _decode_image(image_bytes: bytes) -> np.ndarray:
     return image[:USABLE_HEIGHT_PX, :]
 
 
-def _detections_for_tile(tile: Tile, provider: ImageProvider, detector: ShakeholeDetector) -> list[Detection]:
+def _fetch_tile_image(tile: Tile, provider: ImageProvider) -> tuple[Tile, np.ndarray]:
     image_bytes = provider.fetch(tile.to_image_tile())
-    image = _decode_image(image_bytes)
+    return tile, _decode_image(image_bytes)
+
+
+def _fetch_tiles_concurrently(tiles: list[Tile], provider: ImageProvider) -> dict[Tile, np.ndarray]:
+    """Fetches and decodes imagery for all given tiles concurrently.
+
+    Each fetch is an independent, network-bound HTTP request, so running
+    several in parallel threads is a safe, large speedup over fetching tiles
+    one at a time (the GIL is released during both the HTTP I/O and the
+    OpenCV decode call).
+    """
+    images: dict[Tile, np.ndarray] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(_MAX_CONCURRENT_FETCHES, len(tiles))) as executor:
+        for tile, image in executor.map(lambda tile: _fetch_tile_image(tile, provider), tiles):
+            images[tile] = image
+    return images
+
+
+def _detections_for_tile(tile: Tile, image: np.ndarray, detector: ShakeholeDetector) -> list[Detection]:
     results = []
     for raw in detector.detect(image):
         cx, cy = raw.center
@@ -98,10 +123,11 @@ def run_detection(
 ) -> list[Detection]:
     detector = detector or ShakeholeDetector(large_params=large_params, small_params=small_params)
     tiles = tiles_for_bbox(min_lat, min_lng, max_lat, max_lng, **({"zoom": zoom} if zoom else {}))
+    images = _fetch_tiles_concurrently(tiles, provider)
 
     all_detections: list[Detection] = []
     for tile in tiles:
-        all_detections.extend(_detections_for_tile(tile, provider, detector))
+        all_detections.extend(_detections_for_tile(tile, images[tile], detector))
     deduped = _dedupe(all_detections)
     # Tiles are snapped to a fixed grid and necessarily extend past the exact
     # requested bbox; drop anything whose centre falls outside what was asked for.
@@ -163,8 +189,9 @@ def fetch_preview_image(
     row_index = {r: i for i, r in enumerate(rows)}
 
     canvas = np.zeros((len(rows) * USABLE_HEIGHT_PX, len(cols) * REQUEST_SIZE_PX, 3), dtype=np.uint8)
+    images = _fetch_tiles_concurrently(tiles, provider)
     for tile in tiles:
-        image = _decode_image(provider.fetch(tile.to_image_tile()))
+        image = images[tile]
         r, c = row_index[tile.row], col_index[tile.col]
         canvas[r * USABLE_HEIGHT_PX : (r + 1) * USABLE_HEIGHT_PX, c * REQUEST_SIZE_PX : (c + 1) * REQUEST_SIZE_PX] = (
             image
