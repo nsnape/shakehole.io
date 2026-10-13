@@ -58,3 +58,16 @@ def test_adjacent_tiles_do_not_overlap_in_pixel_space():
 def test_invalid_bbox_raises():
     with pytest.raises(ValueError):
         tiles_for_bbox(min_lat=10, min_lng=10, max_lat=5, max_lng=20)
+
+
+def test_tiles_for_bbox_rejects_area_exceeding_max_tiles():
+    # A large enough bbox at full zoom to need more than a tiny max_tiles cap.
+    min_lat, min_lng, max_lat, max_lng = 54.0, -3.0, 55.0, -1.0
+    with pytest.raises(ValueError, match="exceeds the safety limit"):
+        tiles_for_bbox(min_lat, min_lng, max_lat, max_lng, max_tiles=4)
+
+
+def test_tiles_for_bbox_allows_area_within_max_tiles():
+    min_lat, min_lng, max_lat, max_lng = 54.195471, -2.114841, 54.196719, -2.110375
+    tiles = tiles_for_bbox(min_lat, min_lng, max_lat, max_lng, max_tiles=4)
+    assert 1 <= len(tiles) <= 4

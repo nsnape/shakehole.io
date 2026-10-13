@@ -96,6 +96,18 @@ def test_detect_endpoint_requires_api_key(monkeypatch):
     assert response.status_code == 400
 
 
+def test_detect_endpoint_rejects_oversized_area_as_400_not_bare_500(monkeypatch):
+    # Uses the real (unmocked) pipeline: a bbox this large exceeds MAX_TILES
+    # and should fail fast, before ever reaching the network/provider.
+    monkeypatch.setenv("GOOGLE_MAPS_API_KEY", "fake-key-for-test")
+    response = client.post(
+        "/api/detect",
+        json={"min_lat": 54.0, "min_lng": -3.0, "max_lat": 55.0, "max_lng": -1.0},
+    )
+    assert response.status_code == 400
+    assert "exceeds the safety limit" in response.json()["detail"]
+
+
 def test_detect_endpoint_surfaces_provider_error_as_400_not_bare_500(monkeypatch):
     def fake_run_detection(
         min_lat, min_lng, max_lat, max_lng, provider, zoom=None, detector=None, large_params=None, small_params=None

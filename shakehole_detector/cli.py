@@ -70,7 +70,7 @@ def detect(
             large_params=large_params,
             small_params=small_params,
         )
-    except ProviderError as e:
+    except (ValueError, ProviderError) as e:
         raise typer.BadParameter(str(e)) from e
     with open(output, "w") as f:
         json.dump(to_geojson(detections), f, indent=2)

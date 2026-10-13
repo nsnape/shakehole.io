@@ -25,6 +25,13 @@ LOGO_CROP_PX = 22
 USABLE_HEIGHT_PX = REQUEST_SIZE_PX - LOGO_CROP_PX  # 618
 TRAINING_ZOOM = 18
 
+# Safety cap on how many imagery tiles a single request may fetch. Each tile
+# is a separate (billed) Google Static Maps API call, so without a limit an
+# overly large drawn box or an accidentally low zoom could trigger dozens or
+# hundreds of requests and a very slow response. 64 tiles is an 8x8 grid -
+# generous for normal use, small enough to fail fast instead.
+MAX_TILES = 64
+
 
 def latlng_to_world_px(lat: float, lng: float, zoom: int) -> tuple[float, float]:
     """Convert a WGS84 coordinate to continuous world-pixel space at `zoom`."""
@@ -86,7 +93,12 @@ class Tile:
 
 
 def tiles_for_bbox(
-    min_lat: float, min_lng: float, max_lat: float, max_lng: float, zoom: int = TRAINING_ZOOM
+    min_lat: float,
+    min_lng: float,
+    max_lat: float,
+    max_lng: float,
+    zoom: int = TRAINING_ZOOM,
+    max_tiles: int = MAX_TILES,
 ) -> list[Tile]:
     """Compute the minimal, non-overlapping set of tiles covering a bbox."""
     if min_lat >= max_lat or min_lng >= max_lng:
@@ -99,6 +111,14 @@ def tiles_for_bbox(
     last_col = math.floor((bottom_right_x - 1e-9) / REQUEST_SIZE_PX)
     first_row = math.floor(top_left_y / USABLE_HEIGHT_PX)
     last_row = math.floor((bottom_right_y - 1e-9) / USABLE_HEIGHT_PX)
+
+    num_tiles = (last_col - first_col + 1) * (last_row - first_row + 1)
+    if num_tiles > max_tiles:
+        raise ValueError(
+            f"Requested area needs {num_tiles} imagery tiles at zoom {zoom}, "
+            f"which exceeds the safety limit of {max_tiles}. Draw a smaller "
+            "area or use a lower zoom level."
+        )
 
     tiles = []
     for row in range(first_row, last_row + 1):
