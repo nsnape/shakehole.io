@@ -42,13 +42,15 @@ class CascadeParams:
 
 
 # Original hand-tuned values from the old project's combined_detector.py,
-# except small's min_size: both bundled cascades were trained on 20x20
-# windows (see each cascade XML's <width>/<height>), and OpenCV's
-# detectMultiScale silently clamps minSize up to that native window size -
-# so the original (2, 2) had no actual effect and is corrected to (20, 20)
-# here to reflect what the cascade can actually do.
+# except: small's min_size (both bundled cascades were trained on 20x20
+# windows - see each cascade XML's <width>/<height> - and OpenCV's
+# detectMultiScale silently clamps minSize up to that native window size, so
+# the original (2, 2) had no actual effect and is corrected to (20, 20) here
+# to reflect what the cascade can actually do), and small's scale_factor
+# (2.0 skips too many scales on this cascade in practice; 1.2 finds more
+# genuine small shakeholes without the excessive noise of very low values).
 DEFAULT_LARGE_PARAMS = CascadeParams(scale_factor=1.9, min_neighbors=20, min_size=(50, 50), max_size=(150, 150))
-DEFAULT_SMALL_PARAMS = CascadeParams(scale_factor=2.0, min_neighbors=2, min_size=(20, 20), max_size=(49, 49))
+DEFAULT_SMALL_PARAMS = CascadeParams(scale_factor=1.2, min_neighbors=2, min_size=(20, 20), max_size=(49, 49))
 
 
 @dataclass(frozen=True)

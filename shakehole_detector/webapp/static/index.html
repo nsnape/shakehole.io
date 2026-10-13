@@ -78,7 +78,7 @@
         <h4><label><input type="checkbox" id="small-enabled" checked> Small cascade</label></h4>
         <div class="param-row">
           <label title="How much the image shrinks at each search step. Must be greater than 1 - keep it small (roughly 1.05-2.5); large values (e.g. 20+) skip almost all scales and produce noisy, meaningless results.">scaleFactor</label>
-          <input id="small-scale-factor" type="number" step="0.01" min="1.01" value="2">
+          <input id="small-scale-factor" type="number" step="0.01" min="1.01" value="1.2">
         </div>
         <div class="param-row">
           <label title="How many overlapping detections must agree before one is kept. Higher = stricter, fewer false positives. Lower (1-2) = many more detections, most of them likely noise.">minNeighbors</label>
@@ -267,11 +267,10 @@
       };
     }
 
-    // Mirrors DEFAULT_LARGE_PARAMS / DEFAULT_SMALL_PARAMS in detection.py -
-    // the original project's hand-tuned values.
+    // Mirrors DEFAULT_LARGE_PARAMS / DEFAULT_SMALL_PARAMS in detection.py.
     const DEFAULT_CASCADE_PARAMS = {
       large: { scaleFactor: 1.9, minNeighbors: 20, minSize: 50, maxSize: 150 },
-      small: { scaleFactor: 2.0, minNeighbors: 2, minSize: 20, maxSize: 49 },
+      small: { scaleFactor: 1.2, minNeighbors: 2, minSize: 20, maxSize: 49 },
     };
 
     document.getElementById('reset-params-btn').addEventListener('click', () => {
