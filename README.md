@@ -111,3 +111,17 @@ writes detections (lat/lng + estimated diameter) as a GeoJSON file.
 
 A browser UI (draw a box on an embedded map, trigger detection, view results)
 is planned as a thin FastAPI + Leaflet layer on top of this same pipeline.
+
+## Web UI (local only)
+
+Run a local-only web server with a draw-a-box map UI:
+```
+set GOOGLE_MAPS_API_KEY=your-key-here
+shakehole serve
+```
+Then open http://127.0.0.1:8000 in your browser, draw a rectangle, and click
+"Detect shakeholes". The map tiles shown in the browser are plain OpenStreetMap
+(no API key needed for that); your Google Maps API key is only ever used
+server-side, to fetch the imagery that gets run through the cascades — it is
+never sent to or stored in the browser. This is not designed to be hosted
+publicly; keep `--host` as the default `127.0.0.1`.

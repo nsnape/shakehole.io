@@ -36,5 +36,17 @@ def detect(
     typer.echo(f"Found {len(detections)} shakeholes. Written to {output}")
 
 
+@app.command()
+def serve(
+    host: str = typer.Option("127.0.0.1", help="Bind address (keep this to localhost only)"),
+    port: int = typer.Option(8000, help="Port to listen on"),
+):
+    """Run the local web UI: draw a box on a map and run detection from the browser."""
+    import uvicorn
+
+    typer.echo(f"Serving locally at http://{host}:{port} (Ctrl+C to stop)")
+    uvicorn.run("shakehole_detector.webapp.app:app", host=host, port=port)
+
+
 if __name__ == "__main__":
     app()

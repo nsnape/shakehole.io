@@ -12,10 +12,10 @@ requires-python = ">=3.11"
 shakehole = "shakehole_detector.cli:app"
 
 [tool.setuptools]
-packages = ["shakehole_detector", "shakehole_detector.providers"]
+packages = ["shakehole_detector", "shakehole_detector.providers", "shakehole_detector.webapp"]
 
 [tool.setuptools.package-data]
-shakehole_detector = ["cascades/*.xml"]
+shakehole_detector = ["cascades/*.xml", "webapp/static/*"]
 
 [tool.black]
 line-length = 120

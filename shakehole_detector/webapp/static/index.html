@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Shakehole Detector</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css" />
+  <style>
+    html, body { height: 100%; margin: 0; font-family: sans-serif; }
+    #map { height: 100%; }
+    #panel {
+      position: absolute; top: 10px; right: 10px; z-index: 1000;
+      background: white; padding: 12px 16px; border-radius: 6px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.3); max-width: 260px;
+    }
+    #panel button { width: 100%; padding: 8px; margin-top: 8px; cursor: pointer; }
+    #status { margin-top: 8px; font-size: 0.85em; color: #333; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <div id="panel">
+    <strong>Shakehole Detector</strong>
+    <p style="font-size:0.85em;">Draw a rectangle, then click Detect.</p>
+    <button id="detect-btn" disabled>Detect shakeholes</button>
+    <div id="status"></div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
+  <script>
+    const map = L.map('map').setView([54.196, -2.112], 15); // Pennines, matches original project's test area
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
+      maxZoom: 19,
+    }).addTo(map);
+
+    const drawnItems = new L.FeatureGroup();
+    map.addLayer(drawnItems);
+
+    const drawControl = new L.Control.Draw({
+      draw: {
+        rectangle: true,
+        polygon: false, polyline: false, circle: false, marker: false, circlemarker: false,
+      },
+      edit: { featureGroup: drawnItems },
+    });
+    map.addControl(drawControl);
+
+    const resultsLayer = L.layerGroup().addTo(map);
+    const detectBtn = document.getElementById('detect-btn');
+    const statusEl = document.getElementById('status');
+    let currentBounds = null;
+
+    map.on(L.Draw.Event.CREATED, (e) => {
+      drawnItems.clearLayers();
+      drawnItems.addLayer(e.layer);
+      currentBounds = e.layer.getBounds();
+      detectBtn.disabled = false;
+      statusEl.textContent = '';
+    });
+
+    detectBtn.addEventListener('click', async () => {
+      if (!currentBounds) return;
+      detectBtn.disabled = true;
+      statusEl.textContent = 'Running detection locally (this calls your Google Maps API key)...';
+      resultsLayer.clearLayers();
+
+      try {
+        const response = await fetch('/api/detect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            min_lat: currentBounds.getSouth(),
+            min_lng: currentBounds.getWest(),
+            max_lat: currentBounds.getNorth(),
+            max_lng: currentBounds.getEast(),
+          }),
+        });
+
+        if (!response.ok) {
+          const err = await response.json();
+          throw new Error(err.detail || response.statusText);
+        }
+
+        const geojson = await response.json();
+        L.geoJSON(geojson, {
+          pointToLayer: (feature, latlng) => L.circleMarker(latlng, {
+            radius: feature.properties.label === 'large' ? 8 : 4,
+            color: feature.properties.label === 'large' ? 'magenta' : 'cyan',
+          }).bindPopup(`${feature.properties.label} shakehole, ~${feature.properties.diameter_m}m`),
+        }).addTo(resultsLayer);
+
+        statusEl.textContent = `Found ${geojson.features.length} shakehole(s).`;
+      } catch (e) {
+        statusEl.textContent = 'Error: ' + e.message;
+      } finally {
+        detectBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

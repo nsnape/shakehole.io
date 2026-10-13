@@ -1,4 +1,5 @@
 opencv-python-headless<5
-mercantile
 requests
 typer
+fastapi
+uvicorn
