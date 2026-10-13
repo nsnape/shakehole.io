@@ -37,7 +37,13 @@ def test_esri_fetch_returns_bytes_on_success():
         "shakehole_detector.providers.esri_world_imagery.requests.get", return_value=fake_response
     ) as mock_get:
         assert provider.fetch(_tile()) == b"fake-esri-image-bytes"
-        assert mock_get.call_args.kwargs["params"]["size"] == "640,640"
+        params = mock_get.call_args.kwargs["params"]
+        assert params["size"] == "640,640"
+        # Output raster must be requested in Web Mercator (matching our
+        # pixel<->latlng math), not the bbox's own WGS84 SR, or the image
+        # comes back reprojected/skewed relative to the stated bounds.
+        assert params["bboxSR"] == 4326
+        assert params["imageSR"] == 102100
 
 
 def test_esri_fetch_raises_provider_error_on_rejected_request():

@@ -16,6 +16,17 @@ from shakehole_detector.tiling import latlng_to_world_px, world_px_to_latlng
 
 EXPORT_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export"
 
+# ArcGIS's numeric code for Web Mercator (equivalent to EPSG:3857/102100). The
+# bbox is supplied in WGS84 degrees (bboxSR=4326) for convenience, but the
+# *output* raster must be requested in this same Web Mercator SR that the
+# source service is natively tiled in - our tiling/pixel math (tiling.py's
+# latlng_to_world_px/world_px_to_latlng) assumes pixels are evenly spaced in
+# Web Mercator x/y. Requesting imageSR=4326 instead previously caused Esri to
+# reproject the raster into an equirectangular grid, which is evenly spaced
+# in degrees rather than Mercator meters - this skewed/sheared the returned
+# image relative to what the lat/lng bounds said it covered.
+_WEB_MERCATOR_SR = 102100
+
 
 class EsriWorldImageryProvider(ImageProvider):
     def fetch(self, tile: ImageTile) -> bytes:
@@ -29,7 +40,7 @@ class EsriWorldImageryProvider(ImageProvider):
             params={
                 "bbox": f"{min_lng},{min_lat},{max_lng},{max_lat}",
                 "bboxSR": 4326,
-                "imageSR": 4326,
+                "imageSR": _WEB_MERCATOR_SR,
                 "size": f"{tile.width_px},{tile.height_px}",
                 "format": "jpg",
                 "f": "image",

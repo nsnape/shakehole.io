@@ -6,12 +6,13 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css" />
   <style>
-    html, body { height: 100%; margin: 0; font-family: sans-serif; }
+    html, body { height: 100%; margin: 0; font-family: sans-serif; overflow: hidden; }
     #map { height: 100%; }
     #panel {
       position: absolute; top: 10px; right: 10px; z-index: 1000;
       background: white; padding: 12px 16px; border-radius: 6px;
-      box-shadow: 0 1px 4px rgba(0,0,0,0.3); max-width: 260px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+      max-width: min(260px, calc(100vw - 20px)); box-sizing: border-box;
     }
     #panel button { width: 100%; padding: 8px; margin-top: 8px; cursor: pointer; }
     #status { margin-top: 8px; font-size: 0.85em; color: #333; white-space: pre-wrap; }
@@ -25,6 +26,8 @@
     .param-row label { flex: 1; cursor: help; border-bottom: 1px dotted #888; }
     .param-row input, .param-row select { width: 60px; }
     .param-row select { width: auto; flex: 1; }
+    .provider-row label { flex: 0 0 auto; white-space: nowrap; }
+    .provider-row select { min-width: 0; }
     #reset-params-btn { width: auto; padding: 4px 8px; margin: 8px 0 0; font-size: 0.85em; }
   </style>
 </head>
@@ -34,7 +37,7 @@
     <strong>Shakehole Detector</strong>
     <p style="font-size:0.85em;">Click "Draw area", then drag a rectangle on the map.</p>
     <button id="draw-btn">Draw area</button>
-    <div class="param-row" style="margin-top:8px;">
+    <div class="param-row provider-row" style="margin-top:8px;">
       <label for="provider-select" title="Which imagery source to fetch and analyse. The cascades were trained only on Google imagery, so Esri results are experimental.">Imagery source</label>
       <select id="provider-select" style="flex:1;">
         <option value="google">Google Static Maps</option>
