@@ -1,0 +1,5 @@
+opencv-python-headless<5
+requests
+typer
+fastapi
+uvicorn

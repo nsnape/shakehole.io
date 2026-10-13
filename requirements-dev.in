@@ -5,6 +5,9 @@
 #-----------------------------------
 pytest
 pytest-env
+pytest-mock
+responses
+httpx
 
 #-----------------------------------
 #   Linters / CI

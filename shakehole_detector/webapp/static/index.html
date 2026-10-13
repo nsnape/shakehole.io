@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Shakehole Detector</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css" />
+  <style>
+    html, body { height: 100%; margin: 0; font-family: sans-serif; overflow: hidden; }
+    #map { height: 100%; }
+    #panel {
+      position: absolute; top: 10px; right: 10px; z-index: 1000;
+      background: white; padding: 12px 16px; border-radius: 6px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+      max-width: min(260px, calc(100vw - 20px)); box-sizing: border-box;
+    }
+    #panel button { width: 100%; padding: 8px; margin-top: 8px; cursor: pointer; }
+    #status { margin-top: 8px; font-size: 0.85em; color: #333; white-space: pre-wrap; }
+    details { margin-top: 10px; font-size: 0.82em; }
+    details summary { cursor: pointer; }
+    .param-group { margin-top: 6px; }
+    .param-group h4 { margin: 6px 0 2px; font-size: 0.9em; }
+    .param-group h4 label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+    .param-group.disabled { opacity: 0.45; }
+    .param-row { display: flex; align-items: center; gap: 4px; margin: 2px 0; }
+    .param-row label { flex: 1; cursor: help; border-bottom: 1px dotted #888; }
+    .param-row input, .param-row select { width: 60px; }
+    .param-row select { width: auto; flex: 1; }
+    .provider-row label { flex: 0 0 auto; white-space: nowrap; }
+    .provider-row select { min-width: 0; }
+    .param-row input.invalid { border: 2px solid #d33; background: #fee; }
+    #reset-params-btn { width: auto; padding: 4px 8px; margin: 8px 0 0; font-size: 0.85em; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <div id="panel">
+    <strong>Shakehole Detector</strong>
+    <p style="font-size:0.85em;">Click "Draw area", then drag a rectangle on the map.</p>
+    <button id="draw-btn">Draw area</button>
+    <div class="param-row provider-row" style="margin-top:8px;">
+      <label for="provider-select" title="Which imagery source to fetch and analyse. Esri needs no API key, but the cascades were trained only on Google imagery, so Esri results are experimental.">Imagery source</label>
+      <select id="provider-select" style="flex:1;">
+        <option value="esri">Esri (no key needed, experimental)</option>
+        <option value="google">Google Static Maps</option>
+      </select>
+    </div>
+    <button id="preview-btn" disabled>Preview imagery</button>
+    <button id="detect-btn" disabled>Detect shakeholes</button>
+    <p style="font-size:0.8em; margin: 8px 0 0;">
+      <span style="color:magenta;">&#9632;</span> large shakehole &nbsp;
+      <span style="color:cyan;">&#9632;</span> small shakehole
+    </p>
+    <div id="status"></div>
+
+    <details>
+      <summary>Advanced detection settings</summary>
+      <div class="param-group">
+        <h4><label><input type="checkbox" id="large-enabled" checked> Large cascade</label></h4>
+        <div class="param-row">
+          <label title="How much the image shrinks at each search step. Must be greater than 1 - keep it small (roughly 1.05-2.5); large values (e.g. 20+) skip almost all scales and produce noisy, meaningless results.">scaleFactor</label>
+          <input id="large-scale-factor" type="number" step="0.01" min="1.01" value="1.9">
+        </div>
+        <div class="param-row">
+          <label title="How many overlapping detections must agree before one is kept. Higher = stricter, fewer false positives. Lower (1-2) = many more detections, most of them likely noise.">minNeighbors</label>
+          <input id="large-min-neighbors" type="number" step="1" min="1" value="20">
+        </div>
+        <div class="param-row">
+          <label title="Smallest detection window size, in pixels (used for both width and height - shakehole cascades were trained on square patches). Both cascades were trained on 20x20 windows, so values below 20 are clamped up by OpenCV and have no effect.">minSize</label>
+          <input id="large-min-size" type="number" step="1" min="20" value="50">
+        </div>
+        <div class="param-row">
+          <label title="Largest detection window size, in pixels (used for both width and height). Must be at least minSize.">maxSize</label>
+          <input id="large-max-size" type="number" step="1" min="20" value="150">
+        </div>
+      </div>
+      <div class="param-group">
+        <h4><label><input type="checkbox" id="small-enabled" checked> Small cascade</label></h4>
+        <div class="param-row">
+          <label title="How much the image shrinks at each search step. Must be greater than 1 - keep it small (roughly 1.05-2.5); large values (e.g. 20+) skip almost all scales and produce noisy, meaningless results.">scaleFactor</label>
+          <input id="small-scale-factor" type="number" step="0.01" min="1.01" value="1.2">
+        </div>
+        <div class="param-row">
+          <label title="How many overlapping detections must agree before one is kept. Higher = stricter, fewer false positives. Lower (1-2) = many more detections, most of them likely noise.">minNeighbors</label>
+          <input id="small-min-neighbors" type="number" step="1" min="1" value="2">
+        </div>
+        <div class="param-row">
+          <label title="Smallest detection window size, in pixels (used for both width and height - shakehole cascades were trained on square patches). Both cascades were trained on 20x20 windows, so values below 20 are clamped up by OpenCV and have no effect.">minSize</label>
+          <input id="small-min-size" type="number" step="1" min="20" value="20">
+        </div>
+        <div class="param-row">
+          <label title="Largest detection window size, in pixels (used for both width and height). Must be at least minSize.">maxSize</label>
+          <input id="small-max-size" type="number" step="1" min="20" value="49">
+        </div>
+      </div>
+      <button id="reset-params-btn" type="button">Reset to defaults</button>
+    </details>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
+  <script>
+    const DEFAULT_VIEW = { lat: 54.196, lng: -2.112, zoom: 15 }; // Pennines, matches original project's test area
+    const VIEW_STORAGE_KEY = 'shakehole-map-view';
+
+    function loadSavedView() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(VIEW_STORAGE_KEY));
+        if (saved && Number.isFinite(saved.lat) && Number.isFinite(saved.lng) && Number.isFinite(saved.zoom)) {
+          return saved;
+        }
+      } catch {
+        // Ignore corrupt/missing storage and fall back to the default view.
+      }
+      return DEFAULT_VIEW;
+    }
+
+    const initialView = loadSavedView();
+    const map = L.map('map').setView([initialView.lat, initialView.lng], initialView.zoom);
+
+    // Remember the map position across page refreshes.
+    map.on('moveend', () => {
+      const center = map.getCenter();
+      localStorage.setItem(
+        VIEW_STORAGE_KEY,
+        JSON.stringify({ lat: center.lat, lng: center.lng, zoom: map.getZoom() }),
+      );
+    });
+
+    const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
+      maxZoom: 19,
+    }).addTo(map);
+
+    // Free, no-API-key satellite imagery. Also selectable as a detection
+    // imagery source via the "Imagery source" dropdown (experimental - the
+    // cascades were trained only on Google imagery). Use "Preview imagery"
+    // to see exactly what the selected source will analyse for your box.
+    const esriSatelliteLayer = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      { attribution: 'Tiles &copy; Esri', maxZoom: 19 },
+    );
+
+    L.control
+      .layers(
+        {
+          'Street (OpenStreetMap)': osmLayer,
+          'Satellite (Esri, no key needed)': esriSatelliteLayer,
+        },
+        null,
+        { position: 'bottomleft' },
+      )
+      .addTo(map);
+
+    const drawnItems = new L.FeatureGroup();
+    map.addLayer(drawnItems);
+
+    // Only used for its rectangle-draw options/handler below; not added to
+    // the map as a visible control since the "Draw area" button (and
+    // re-drawing to replace the current box) already covers that workflow.
+    const drawControl = new L.Control.Draw({
+      draw: {
+        rectangle: true,
+        polygon: false, polyline: false, circle: false, marker: false, circlemarker: false,
+      },
+      edit: { featureGroup: drawnItems },
+    });
+
+    // The default Leaflet.draw toolbar icon is small/unlabelled and easy to
+    // miss, so also offer an explicit button that starts rectangle drawing.
+    const drawBtn = document.getElementById('draw-btn');
+    drawBtn.addEventListener('click', () => {
+      new L.Draw.Rectangle(map, drawControl.options.draw.rectangle).enable();
+    });
+
+    const previewLayer = L.layerGroup().addTo(map);
+    const resultsLayer = L.layerGroup().addTo(map);
+    const previewBtn = document.getElementById('preview-btn');
+    const detectBtn = document.getElementById('detect-btn');
+    const statusEl = document.getElementById('status');
+    const providerSelect = document.getElementById('provider-select');
+    const PROVIDER_LABELS = { google: 'Google', esri: 'Esri' };
+    function providerLabel() {
+      return PROVIDER_LABELS[providerSelect.value] || providerSelect.value;
+    }
+    const largeEnabled = document.getElementById('large-enabled');
+    const smallEnabled = document.getElementById('small-enabled');
+    let currentBounds = null;
+
+    function numVal(id) {
+      return Number(document.getElementById(id).value);
+    }
+
+    // Never silently rewrites what the user typed - instead flags an
+    // out-of-range value (scaleFactor must be >1 for detectMultiScale,
+    // minSize below 20 is a no-op since both cascades were trained on 20x20
+    // windows, maxSize must be >= minSize) by marking the field invalid and
+    // showing the browser's native validation popup, and keeps the Detect
+    // button disabled until every field is valid.
+    const ALL_PARAM_IDS = ['large', 'small'].flatMap((p) => (
+      [`${p}-scale-factor`, `${p}-min-neighbors`, `${p}-min-size`, `${p}-max-size`]
+    ));
+
+    function refreshParamValidity() {
+      for (const prefix of ['large', 'small']) {
+        const minSizeInput = document.getElementById(`${prefix}-min-size`);
+        const maxSizeInput = document.getElementById(`${prefix}-max-size`);
+        maxSizeInput.setCustomValidity(
+          Number(maxSizeInput.value) < Number(minSizeInput.value)
+            ? 'maxSize must be greater than or equal to minSize.' : '',
+        );
+      }
+      for (const id of ALL_PARAM_IDS) {
+        const input = document.getElementById(id);
+        input.classList.toggle('invalid', !input.checkValidity());
+      }
+      updateCascadeToggleUi();
+    }
+
+    function anyParamInvalid() {
+      return ALL_PARAM_IDS.some((id) => document.getElementById(id).classList.contains('invalid'));
+    }
+
+    for (const id of ALL_PARAM_IDS) {
+      const input = document.getElementById(id);
+      input.addEventListener('input', refreshParamValidity);
+      input.addEventListener('blur', () => {
+        if (!input.checkValidity()) input.reportValidity();
+      });
+    }
+    refreshParamValidity();
+
+    function updateCascadeToggleUi() {
+      largeEnabled.closest('.param-group').classList.toggle('disabled', !largeEnabled.checked);
+      smallEnabled.closest('.param-group').classList.toggle('disabled', !smallEnabled.checked);
+      const anyEnabled = largeEnabled.checked || smallEnabled.checked;
+      const invalid = anyParamInvalid();
+      detectBtn.disabled = !anyEnabled || !currentBounds || invalid;
+      if (!anyEnabled) {
+        detectBtn.title = 'Enable at least one of the large/small cascades to detect.';
+      } else if (invalid) {
+        detectBtn.title = 'Fix the highlighted invalid detection setting(s) before detecting.';
+      } else {
+        detectBtn.title = '';
+      }
+    }
+    largeEnabled.addEventListener('change', updateCascadeToggleUi);
+    smallEnabled.addEventListener('change', updateCascadeToggleUi);
+    updateCascadeToggleUi();
+
+    async function errorMessage(response) {
+      const text = await response.text();
+      try {
+        const parsed = JSON.parse(text);
+        return parsed.detail || text;
+      } catch {
+        return text || response.statusText;
+      }
+    }
+
+    function cascadeParams(prefix) {
+      return {
+        scale_factor: numVal(`${prefix}-scale-factor`),
+        min_neighbors: numVal(`${prefix}-min-neighbors`),
+        min_size: [numVal(`${prefix}-min-size`), numVal(`${prefix}-min-size`)],
+        max_size: [numVal(`${prefix}-max-size`), numVal(`${prefix}-max-size`)],
+      };
+    }
+
+    // Mirrors DEFAULT_LARGE_PARAMS / DEFAULT_SMALL_PARAMS in detection.py.
+    const DEFAULT_CASCADE_PARAMS = {
+      large: { scaleFactor: 1.9, minNeighbors: 20, minSize: 50, maxSize: 150 },
+      small: { scaleFactor: 1.2, minNeighbors: 2, minSize: 20, maxSize: 49 },
+    };
+
+    document.getElementById('reset-params-btn').addEventListener('click', () => {
+      for (const [prefix, defaults] of Object.entries(DEFAULT_CASCADE_PARAMS)) {
+        document.getElementById(`${prefix}-scale-factor`).value = defaults.scaleFactor;
+        document.getElementById(`${prefix}-min-neighbors`).value = defaults.minNeighbors;
+        document.getElementById(`${prefix}-min-size`).value = defaults.minSize;
+        document.getElementById(`${prefix}-max-size`).value = defaults.maxSize;
+      }
+    });
+
+    map.on(L.Draw.Event.CREATED, (e) => {
+      drawnItems.clearLayers();
+      drawnItems.addLayer(e.layer);
+      currentBounds = e.layer.getBounds();
+      previewBtn.disabled = false;
+      updateCascadeToggleUi();
+      statusEl.textContent = '';
+      previewLayer.clearLayers();
+    });
+
+    previewBtn.addEventListener('click', async () => {
+      if (!currentBounds) return;
+      previewBtn.disabled = true;
+      statusEl.textContent = `Fetching the real ${providerLabel()} imagery for this box...`;
+
+      try {
+        const response = await fetch('/api/preview', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            min_lat: currentBounds.getSouth(),
+            min_lng: currentBounds.getWest(),
+            max_lat: currentBounds.getNorth(),
+            max_lng: currentBounds.getEast(),
+            provider: providerSelect.value,
+          }),
+        });
+
+        if (!response.ok) {
+          throw new Error(await errorMessage(response));
+        }
+
+        const { image_data_url, bounds } = await response.json();
+        previewLayer.clearLayers();
+        L.imageOverlay(image_data_url, [
+          [bounds.south, bounds.west],
+          [bounds.north, bounds.east],
+        ]).addTo(previewLayer);
+
+        statusEl.textContent = 'Preview loaded (this is exactly what the detector will analyse).';
+      } catch (e) {
+        statusEl.textContent = 'Error: ' + e.message;
+      } finally {
+        previewBtn.disabled = false;
+      }
+    });
+
+    detectBtn.addEventListener('click', async () => {
+      if (!currentBounds) return;
+      detectBtn.disabled = true;
+      statusEl.textContent = `Running detection locally using ${providerLabel()} imagery...`;
+      resultsLayer.clearLayers();
+
+      try {
+        const response = await fetch('/api/detect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            min_lat: currentBounds.getSouth(),
+            min_lng: currentBounds.getWest(),
+            max_lat: currentBounds.getNorth(),
+            max_lng: currentBounds.getEast(),
+            provider: providerSelect.value,
+            large_enabled: largeEnabled.checked,
+            small_enabled: smallEnabled.checked,
+            large_params: cascadeParams('large'),
+            small_params: cascadeParams('small'),
+          }),
+        });
+
+        if (!response.ok) {
+          throw new Error(await errorMessage(response));
+        }
+
+        const geojson = await response.json();
+        L.geoJSON(geojson, {
+          style: (feature) => ({
+            color: feature.properties.label === 'large' ? 'magenta' : 'cyan',
+            weight: 2,
+            fillOpacity: 0.15,
+          }),
+          onEachFeature: (feature, layer) => {
+            layer.bindPopup(`${feature.properties.label} shakehole, ~${feature.properties.diameter_m}m`);
+          },
+        }).addTo(resultsLayer);
+
+        statusEl.textContent = `Found ${geojson.features.length} shakehole(s).`;
+      } catch (e) {
+        statusEl.textContent = 'Error: ' + e.message;
+      } finally {
+        detectBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

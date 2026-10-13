@@ -1,2 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shakehole-detector"
+version = "0.1.0"
+description = "Detects shakeholes (sinkholes) in satellite imagery using trained OpenCV cascades."
+requires-python = ">=3.11"
+
+[project.scripts]
+shakehole = "shakehole_detector.cli:app"
+
+[tool.setuptools]
+packages = ["shakehole_detector", "shakehole_detector.providers", "shakehole_detector.webapp"]
+
+[tool.setuptools.package-data]
+shakehole_detector = ["cascades/*.xml", "webapp/static/*"]
+
 [tool.black]
 line-length = 120
