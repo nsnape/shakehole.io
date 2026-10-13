@@ -20,8 +20,9 @@
     .param-group { margin-top: 6px; }
     .param-group h4 { margin: 6px 0 2px; font-size: 0.9em; }
     .param-row { display: flex; align-items: center; gap: 4px; margin: 2px 0; }
-    .param-row label { flex: 1; }
-    .param-row input { width: 50px; }
+    .param-row label { flex: 1; cursor: help; border-bottom: 1px dotted #888; }
+    .param-row input { width: 60px; }
+    #reset-params-btn { width: auto; padding: 4px 8px; margin: 8px 0 0; font-size: 0.85em; }
   </style>
 </head>
 <body>
@@ -42,18 +43,43 @@
       <summary>Advanced detection settings</summary>
       <div class="param-group">
         <h4>Large cascade</h4>
-        <div class="param-row"><label>scaleFactor</label><input id="large-scale-factor" type="number" step="0.1" value="1.9"></div>
-        <div class="param-row"><label>minNeighbors</label><input id="large-min-neighbors" type="number" value="20"></div>
-        <div class="param-row"><label>minSize</label><input id="large-min-size-w" type="number" value="50"><input id="large-min-size-h" type="number" value="50"></div>
-        <div class="param-row"><label>maxSize</label><input id="large-max-size-w" type="number" value="150"><input id="large-max-size-h" type="number" value="150"></div>
+        <div class="param-row">
+          <label title="How much the image shrinks at each search step. Keep this small (roughly 1.05-2.5) - large values (e.g. 20+) skip almost all scales and produce noisy, meaningless results.">scaleFactor</label>
+          <input id="large-scale-factor" type="number" step="0.1" value="1.9">
+        </div>
+        <div class="param-row">
+          <label title="How many overlapping detections must agree before one is kept. Higher = stricter, fewer false positives. Lower (1-2) = many more detections, most of them likely noise.">minNeighbors</label>
+          <input id="large-min-neighbors" type="number" value="20">
+        </div>
+        <div class="param-row">
+          <label title="Smallest detection window size, in pixels (used for both width and height - shakehole cascades were trained on square patches).">minSize</label>
+          <input id="large-min-size" type="number" value="50">
+        </div>
+        <div class="param-row">
+          <label title="Largest detection window size, in pixels (used for both width and height).">maxSize</label>
+          <input id="large-max-size" type="number" value="150">
+        </div>
       </div>
       <div class="param-group">
         <h4>Small cascade</h4>
-        <div class="param-row"><label>scaleFactor</label><input id="small-scale-factor" type="number" step="0.1" value="2"></div>
-        <div class="param-row"><label>minNeighbors</label><input id="small-min-neighbors" type="number" value="2"></div>
-        <div class="param-row"><label>minSize</label><input id="small-min-size-w" type="number" value="2"><input id="small-min-size-h" type="number" value="2"></div>
-        <div class="param-row"><label>maxSize</label><input id="small-max-size-w" type="number" value="49"><input id="small-max-size-h" type="number" value="49"></div>
+        <div class="param-row">
+          <label title="How much the image shrinks at each search step. Keep this small (roughly 1.05-2.5) - large values (e.g. 20+) skip almost all scales and produce noisy, meaningless results.">scaleFactor</label>
+          <input id="small-scale-factor" type="number" step="0.1" value="2">
+        </div>
+        <div class="param-row">
+          <label title="How many overlapping detections must agree before one is kept. Higher = stricter, fewer false positives. Lower (1-2) = many more detections, most of them likely noise.">minNeighbors</label>
+          <input id="small-min-neighbors" type="number" value="2">
+        </div>
+        <div class="param-row">
+          <label title="Smallest detection window size, in pixels (used for both width and height - shakehole cascades were trained on square patches).">minSize</label>
+          <input id="small-min-size" type="number" value="2">
+        </div>
+        <div class="param-row">
+          <label title="Largest detection window size, in pixels (used for both width and height).">maxSize</label>
+          <input id="small-max-size" type="number" value="49">
+        </div>
       </div>
+      <button id="reset-params-btn" type="button">Reset to defaults</button>
     </details>
   </div>
 
@@ -132,10 +158,26 @@
       return {
         scale_factor: numVal(`${prefix}-scale-factor`),
         min_neighbors: numVal(`${prefix}-min-neighbors`),
-        min_size: [numVal(`${prefix}-min-size-w`), numVal(`${prefix}-min-size-h`)],
-        max_size: [numVal(`${prefix}-max-size-w`), numVal(`${prefix}-max-size-h`)],
+        min_size: [numVal(`${prefix}-min-size`), numVal(`${prefix}-min-size`)],
+        max_size: [numVal(`${prefix}-max-size`), numVal(`${prefix}-max-size`)],
       };
     }
+
+    // Mirrors DEFAULT_LARGE_PARAMS / DEFAULT_SMALL_PARAMS in detection.py -
+    // the original project's hand-tuned values.
+    const DEFAULT_CASCADE_PARAMS = {
+      large: { scaleFactor: 1.9, minNeighbors: 20, minSize: 50, maxSize: 150 },
+      small: { scaleFactor: 2.0, minNeighbors: 2, minSize: 2, maxSize: 49 },
+    };
+
+    document.getElementById('reset-params-btn').addEventListener('click', () => {
+      for (const [prefix, defaults] of Object.entries(DEFAULT_CASCADE_PARAMS)) {
+        document.getElementById(`${prefix}-scale-factor`).value = defaults.scaleFactor;
+        document.getElementById(`${prefix}-min-neighbors`).value = defaults.minNeighbors;
+        document.getElementById(`${prefix}-min-size`).value = defaults.minSize;
+        document.getElementById(`${prefix}-max-size`).value = defaults.maxSize;
+      }
+    });
 
     map.on(L.Draw.Event.CREATED, (e) => {
       drawnItems.clearLayers();
