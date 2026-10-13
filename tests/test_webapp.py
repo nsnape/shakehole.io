@@ -12,6 +12,20 @@ def test_index_serves_html():
     assert "Shakehole Detector" in response.text
 
 
+def test_config_endpoint_omits_key_when_unset(monkeypatch):
+    monkeypatch.delenv("GOOGLE_MAPS_API_KEY", raising=False)
+    response = client.get("/api/config")
+    assert response.status_code == 200
+    assert response.json() == {"google_maps_browser_key": None}
+
+
+def test_config_endpoint_returns_key_when_set(monkeypatch):
+    monkeypatch.setenv("GOOGLE_MAPS_API_KEY", "fake-key-for-test")
+    response = client.get("/api/config")
+    assert response.status_code == 200
+    assert response.json() == {"google_maps_browser_key": "fake-key-for-test"}
+
+
 def test_detect_endpoint_returns_geojson(monkeypatch):
     def fake_run_detection(
         min_lat, min_lng, max_lat, max_lng, provider, zoom=None, detector=None, large_params=None, small_params=None

@@ -134,9 +134,22 @@ Run a local-only web server with a draw-a-box map UI:
 set GOOGLE_MAPS_API_KEY=your-key-here
 shakehole serve
 ```
-Then open http://127.0.0.1:8000 in your browser, draw a rectangle, and click
-"Detect shakeholes". The map tiles shown in the browser are plain OpenStreetMap
-(no API key needed for that); your Google Maps API key is only ever used
-server-side, to fetch the imagery that gets run through the cascades — it is
-never sent to or stored in the browser. This is not designed to be hosted
+Then open http://127.0.0.1:8000 in your browser, click "Draw area", drag a
+rectangle, and click "Detect shakeholes". This is not designed to be hosted
 publicly; keep `--host` as the default `127.0.0.1`.
+
+### Basemap layers
+
+Use the layers control (top-right of the map) to switch what's shown while
+you draw the box — this is just a visual aid and never changes what imagery
+detection actually runs on (always Google Static Maps, fetched server-side):
+* **Street (OpenStreetMap)** — default, no key needed.
+* **Satellite (Esri, no key needed)** — free satellite imagery, a reasonable
+  visual stand-in for what the detector sees.
+* **Satellite (Google, uses your API key)** — only appears if
+  `GOOGLE_MAPS_API_KEY` is set. Shows the actual Google satellite tiles via
+  the Google Maps JavaScript API, which (unlike the Static Maps API used for
+  detection) sends that key to the browser. Since the server only binds to
+  `127.0.0.1`, this stays local, but the key must also be enabled for the
+  Maps JavaScript API, and you may want a key restricted to localhost
+  referrers if you're cautious.

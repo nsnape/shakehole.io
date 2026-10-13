@@ -54,12 +54,49 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
+  <script src="https://unpkg.com/leaflet.gridlayer.googlemutant@latest/dist/Leaflet.GoogleMutant.js"></script>
   <script>
     const map = L.map('map').setView([54.196, -2.112], 15); // Pennines, matches original project's test area
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+
+    const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap contributors',
       maxZoom: 19,
     }).addTo(map);
+
+    // Free, no-API-key satellite imagery, for visual reference only (not what
+    // the cascades actually run on - that's always fetched from Google
+    // server-side, regardless of which basemap layer is selected here).
+    const esriSatelliteLayer = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      { attribution: 'Tiles &copy; Esri', maxZoom: 19 },
+    );
+
+    const layersControl = L.control
+      .layers({
+        'Street (OpenStreetMap)': osmLayer,
+        'Satellite (Esri, no key needed)': esriSatelliteLayer,
+      })
+      .addTo(map);
+
+    // Optionally add the real Google satellite imagery (what detection
+    // actually runs on) as a selectable layer, if a key is configured
+    // server-side. Selecting this layer sends that key to the browser via
+    // the Google Maps JavaScript API (the key must be enabled for that API,
+    // not just the Static Maps API used for detection).
+    fetch('/api/config')
+      .then((r) => r.json())
+      .then((cfg) => {
+        if (!cfg.google_maps_browser_key) return;
+        window.__onGoogleMapsLoaded = () => {
+          const googleLayer = L.gridLayer.googleMutant({ type: 'satellite' });
+          layersControl.addBaseLayer(googleLayer, 'Satellite (Google, uses your API key)');
+        };
+        const script = document.createElement('script');
+        script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(cfg.google_maps_browser_key)}&callback=__onGoogleMapsLoaded`;
+        script.async = true;
+        document.head.appendChild(script);
+      })
+      .catch(() => {});
 
     const drawnItems = new L.FeatureGroup();
     map.addLayer(drawnItems);

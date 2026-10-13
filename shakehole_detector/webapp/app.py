@@ -1,12 +1,19 @@
 """Local-only web UI: a small FastAPI app wrapping the detection pipeline.
 
 Not designed to be deployed/hosted publicly. The Google Maps API key is read
-server-side from the environment (or passed via CLI) and never sent to the
-browser; the frontend only talks to this local backend.
+server-side from the environment (or passed via CLI) and used for the actual
+detection imagery fetches without ever reaching the browser. The one
+exception is the optional "Google Satellite" basemap layer in the UI (purely
+a visual aid for drawing the box): if you opt into that layer, the same key
+is sent to the browser via ``/api/config`` so the Google Maps JavaScript API
+can render it. Since this app only binds to localhost, that exposure stays
+on your machine, but restrict the key (e.g. to localhost referrers) if
+you're cautious.
 """
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -60,6 +67,18 @@ class DetectRequest(BaseModel):
 @app.get("/")
 def index() -> FileResponse:
     return FileResponse(_STATIC_DIR / "index.html")
+
+
+@app.get("/api/config")
+def config() -> dict:
+    """Non-sensitive-by-default config for the frontend.
+
+    Only returns the Google Maps API key if one is configured, and only
+    because the optional "Google Satellite" basemap layer needs it client-side
+    to call the Google Maps JavaScript API. Detection itself never relies on
+    this endpoint.
+    """
+    return {"google_maps_browser_key": os.environ.get("GOOGLE_MAPS_API_KEY")}
 
 
 @app.post("/api/detect")
