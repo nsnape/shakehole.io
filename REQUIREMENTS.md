@@ -246,6 +246,18 @@ a command-line tool and a local-only browser UI.
     rejected with HTTP 400.
   - **AC:** Imported features are parsed back into the same internal
     feature shape used elsewhere (label, diameter_m, center, polygon ring).
+- **R39.** `POST /api/sets/{id}/remove-by-bbox` (JSON body: `min_lat`,
+  `min_lng`, `max_lat`, `max_lng`) permanently removes every feature in
+  the given set whose own bounding box intersects the query box (e.g. for
+  discarding false positives).
+  - **AC:** Uses rectangle-overlap (intersection), not just
+    centre-containment, so a feature only partially inside the query box
+    is still removed.
+  - **AC:** Returns the set's updated summary plus a `removed` count;
+    HTTP 404 if the set id doesn't exist.
+  - **AC:** A feature with no usable polygon geometry is never removed.
+  - **AC:** If nothing matches, the set is left unmodified (its
+    `updated_at` is not bumped).
 
 ## 7. Web UI — browser behaviour (`webapp/static/index.html`)
 
@@ -398,6 +410,21 @@ a command-line tool and a local-only browser UI.
     (R32), and the resulting added/skipped counts are shown to the user.
   - **AC:** The button is hidden again as soon as a new detect run starts,
     and re-shown only once that run completes with ≥1 result.
+- **R40.** When one or more sets are ticked, a **"Remove shakeholes…"**
+  control becomes available (alongside the download controls of R36) that
+  lets the user draw a rectangle to delete matching shakeholes from the
+  displayed set(s) via `POST /api/sets/{id}/remove-by-bbox` (R39).
+  - **AC:** Clicking the control arms a distinctly-styled (red) rectangle
+    draw mode, separate from the normal detect/preview "Draw area" box.
+  - **AC:** On completing the rectangle, the removal request is sent to
+    every currently-ticked set (not just one), and the total removed count
+    across all of them is reported to the user (or a "no shakeholes
+    intersected" message if zero were removed).
+  - **AC:** Ticked sets' map layers and displayed counts refresh
+    immediately to reflect the removal, without requiring the user to
+    untick/retick.
+  - **AC:** The control is hidden/unavailable whenever zero sets are
+    ticked, matching R36.
 
 ## 8. Non-functional requirements
 

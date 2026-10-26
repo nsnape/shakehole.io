@@ -53,6 +53,8 @@
     #new-set-btn, #import-set-btn { width: 100%; padding: 6px; margin-top: 6px; cursor: pointer; }
     #sets-export-row { display: flex; gap: 6px; margin-top: 8px; }
     #sets-export-row button { flex: 1; padding: 6px; cursor: pointer; }
+    #remove-from-set-btn { width: 100%; padding: 6px; margin-top: 6px; cursor: pointer; background: #fff0f0; border-color: #d9534f; color: #a33; }
+    #remove-from-set-btn.active { background: #d9534f; color: #fff; }
     #sets-status { margin-top: 6px; color: #333; white-space: pre-wrap; }
 
     .modal-overlay {
@@ -90,6 +92,7 @@
       <button id="export-geojson-btn" type="button">Download GeoJSON</button>
       <button id="export-kmz-btn" type="button">Download KMZ</button>
     </div>
+    <button id="remove-from-set-btn" type="button" style="display:none;" title="Draw a box over displayed shakehole(s) to permanently remove them from their set(s) (e.g. false positives).">Remove shakeholes&hellip;</button>
     <div id="sets-status"></div>
   </div>
   <div id="modal-root"></div>
@@ -244,6 +247,27 @@
       };
       map.on('mousemove', onMouseMove);
       map.once(L.Draw.Event.DRAWSTOP, () => map.off('mousemove', onMouseMove));
+    });
+
+    // While true, the next drawn rectangle is treated as a "remove shakeholes"
+    // box (handled separately below) instead of the normal detect/preview box.
+    let removalModeActive = false;
+    const REMOVAL_SHAPE_STYLE = { color: '#d9534f', weight: 2, fillOpacity: 0.1, dashArray: '4 3' };
+    const removeFromSetBtn = document.getElementById('remove-from-set-btn');
+    removeFromSetBtn.addEventListener('click', () => {
+      removalModeActive = true;
+      removeFromSetBtn.classList.add('active');
+      removeFromSetBtn.textContent = 'Draw a box over shakeholes to remove\u2026';
+      const handler = new L.Draw.Rectangle(map, { shapeOptions: REMOVAL_SHAPE_STYLE });
+      handler.enable();
+      map.once(L.Draw.Event.DRAWSTOP, () => {
+        // Covers cancelling (e.g. Escape) without completing a box.
+        if (removalModeActive) {
+          removalModeActive = false;
+          removeFromSetBtn.classList.remove('active');
+          removeFromSetBtn.textContent = 'Remove shakeholes\u2026';
+        }
+      });
     });
 
     const previewLayer = L.layerGroup().addTo(map);
@@ -516,6 +540,13 @@
     }
 
     map.on(L.Draw.Event.CREATED, (e) => {
+      if (removalModeActive) {
+        removalModeActive = false;
+        removeFromSetBtn.classList.remove('active');
+        removeFromSetBtn.textContent = 'Remove shakeholes\u2026';
+        handleRemovalBox(e.layer.getBounds());
+        return;
+      }
       drawnItems.clearLayers();
       drawnItems.addLayer(e.layer);
       currentBounds = e.layer.getBounds();
@@ -524,6 +555,40 @@
       previewLayer.clearLayers();
       applyBoxSizeState();
     });
+
+    // Removes any shakeholes from the currently-ticked (displayed) sets
+    // whose bounding box intersects the user-drawn removal box. Applied to
+    // every ticked set in turn so "what's displayed" is "what gets checked".
+    async function handleRemovalBox(bounds) {
+      if (!tickedSetIds.size) return;
+      const body = {
+        min_lat: bounds.getSouth(),
+        min_lng: bounds.getWest(),
+        max_lat: bounds.getNorth(),
+        max_lng: bounds.getEast(),
+      };
+      let totalRemoved = 0;
+      for (const id of tickedSetIds) {
+        try {
+          const response = await fetch(`/api/sets/${id}/remove-by-bbox`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+          if (!response.ok) continue;
+          const data = await response.json();
+          totalRemoved += data.removed;
+        } catch (e) {
+          // Set may have been deleted concurrently - skip it.
+        }
+      }
+      setsStatusEl.textContent = totalRemoved
+        ? `Removed ${totalRemoved} shakehole(s) from the displayed set(s).`
+        : 'No shakeholes in the displayed set(s) intersected that box.';
+      if (totalRemoved) {
+        await loadSets();
+      }
+    }
 
     // A different imagery source can mean the preview would show different
     // imagery for the same box (no longer "already previewed"), and may
@@ -701,6 +766,7 @@
 
     function updateExportRowVisibility() {
       exportRow.style.display = tickedSetIds.size ? '' : 'none';
+      removeFromSetBtn.style.display = tickedSetIds.size ? '' : 'none';
     }
 
     function renderSetsList() {
