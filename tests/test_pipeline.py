@@ -184,3 +184,29 @@ def test_different_api_keys_do_not_share_cached_imagery():
 
     assert provider_a.fetch_count == 1
     assert provider_b.fetch_count == 1
+
+
+def test_fetch_preview_image_prefers_providers_fast_preview_when_available():
+    # A provider offering the optional fetch_preview_fast() capability (e.g.
+    # Esri) should have it used for Preview instead of the slow tiles_for_bbox
+    # + fetch() path that actual detection always uses.
+    class _FastPreviewProvider(_CountingStubProvider):
+        def __init__(self):
+            super().__init__()
+            self.fast_preview_calls = []
+
+        def fetch_preview_fast(self, min_lat, min_lng, max_lat, max_lng, zoom):
+            self.fast_preview_calls.append((min_lat, min_lng, max_lat, max_lng, zoom))
+            blank = np.zeros((10, 10, 3), dtype=np.uint8)
+            success, encoded = cv2.imencode(".jpg", blank)
+            assert success
+            return encoded.tobytes()
+
+    provider = _FastPreviewProvider()
+    image_bytes, bounds = fetch_preview_image(54.195, -2.113, 54.196, -2.112, provider=provider)
+
+    assert len(provider.fast_preview_calls) == 1
+    assert provider.fetch_count == 0  # the slow fetch() path was never used
+    assert bounds == (54.195, -2.113, 54.196, -2.112)
+    decoded = cv2.imdecode(np.frombuffer(image_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+    assert decoded is not None

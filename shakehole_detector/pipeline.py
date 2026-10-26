@@ -13,8 +13,9 @@ import numpy as np
 
 from shakehole_detector.detection import CascadeParams, ShakeholeDetector
 from shakehole_detector.providers.base import ImageProvider
-from shakehole_detector.tiling import (REQUEST_SIZE_PX, USABLE_HEIGHT_PX, Tile,
-                                       latlng_to_world_px, tiles_for_bbox)
+from shakehole_detector.tiling import (REQUEST_SIZE_PX, USABLE_HEIGHT_PX,
+                                       Tile, latlng_to_world_px,
+                                       tiles_for_bbox)
 
 # Standard Web Mercator ground resolution at the equator, zoom 0 (metres/pixel).
 _EQUATOR_METERS_PER_PIXEL_ZOOM0 = 156543.03392
@@ -222,10 +223,26 @@ def fetch_preview_image(
     (same grid-snapping `run_detection` uses to decide which tiles to fetch),
     so the stitched canvas is cropped back down to exactly the requested
     bbox before being returned, matching what `run_detection` actually keeps.
+
+    If the provider implements an optional `fetch_preview_fast(min_lat,
+    min_lng, max_lat, max_lng, zoom) -> bytes` method, that's used instead of
+    the path below - it's for providers (currently just Esri) that can serve
+    a fast, CDN-cached *approximate* preview instead of the slow per-tile
+    `fetch()`/`export` calls `run_detection` itself must use. This only
+    affects what the Preview button shows; `run_detection` is unaffected.
     """
+    # Always run the same tile-count safety check `run_detection` enforces
+    # (raises ValueError for an oversized bbox) before doing any imagery
+    # fetch at all - including via the fast path below, which must not be
+    # used as a way to bypass that limit.
     tiles = tiles_for_bbox(min_lat, min_lng, max_lat, max_lng, **({"zoom": zoom} if zoom else {}))
     if not tiles:
         raise ValueError("bbox produced no tiles")
+
+    fast_preview = getattr(provider, "fetch_preview_fast", None)
+    if callable(fast_preview):
+        image_bytes = fast_preview(min_lat, min_lng, max_lat, max_lng, tiles[0].zoom)
+        return image_bytes, (min_lat, min_lng, max_lat, max_lng)
 
     effective_zoom = tiles[0].zoom
     cols = sorted({t.col for t in tiles})
