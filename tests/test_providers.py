@@ -83,7 +83,7 @@ def _fake_tile_image_response() -> Mock:
 def test_esri_fetch_preview_fast_fetches_native_tiles_and_returns_cropped_jpeg():
     provider = EsriWorldImageryProvider()
     with patch(
-        "shakehole_detector.providers.esri_world_imagery.requests.get",
+        "shakehole_detector.providers.esri_world_imagery._preview_tile_session.get",
         return_value=_fake_tile_image_response(),
     ) as mock_get:
         image_bytes = provider.fetch_preview_fast(54.1950, -2.1130, 54.1960, -2.1120, zoom=18)
@@ -102,6 +102,6 @@ def test_esri_fetch_preview_fast_fetches_native_tiles_and_returns_cropped_jpeg()
 def test_esri_fetch_preview_fast_raises_provider_error_on_rejected_tile():
     provider = EsriWorldImageryProvider()
     fake_response = Mock(ok=False, status_code=503)
-    with patch("shakehole_detector.providers.esri_world_imagery.requests.get", return_value=fake_response):
+    with patch("shakehole_detector.providers.esri_world_imagery._preview_tile_session.get", return_value=fake_response):
         with pytest.raises(ProviderError, match="Esri tile request failed"):
             provider.fetch_preview_fast(54.1950, -2.1130, 54.1960, -2.1120, zoom=18)

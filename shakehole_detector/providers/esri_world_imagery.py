@@ -31,7 +31,21 @@ EXPORT_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery
 # `export` endpoint fetch() uses.
 TILE_URL_TEMPLATE = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
 _NATIVE_TILE_PX = 256
-_MAX_CONCURRENT_PREVIEW_FETCHES = 8
+# Previews can need hundreds of these small, CDN-cached tiles (e.g. ~900 for
+# a box near Esri's tripled max area), so this needs much higher concurrency
+# than the few, large (slow, uncached) `export` requests fetch() makes - 8
+# was fine for dozens of tiles but left large previews bottlenecked on
+# round-trip latency (~900 tiles / 8 concurrent ~= 113 sequential round
+# trips, ~36s measured). requests.Session (below) reuses connections across
+# all of them too, rather than opening a new one per tile.
+_MAX_CONCURRENT_PREVIEW_FETCHES = 32
+_preview_tile_session = requests.Session()
+# Default pool_maxsize (10) would itself bottleneck _MAX_CONCURRENT_PREVIEW_FETCHES
+# concurrent requests to the same host, forcing extra connections to be
+# opened/closed per batch instead of reused.
+_preview_tile_session.mount(
+    "https://", requests.adapters.HTTPAdapter(pool_maxsize=_MAX_CONCURRENT_PREVIEW_FETCHES)
+)
 
 # ArcGIS's numeric code for Web Mercator (equivalent to EPSG:3857/102100). The
 # bbox is supplied in WGS84 degrees (bboxSR=4326) for convenience, but the
@@ -114,7 +128,7 @@ class EsriWorldImageryProvider(ImageProvider):
 
         def fetch_one(row_col: tuple[int, int]) -> tuple[int, int, np.ndarray]:
             row, col = row_col
-            response = requests.get(TILE_URL_TEMPLATE.format(z=zoom, y=row, x=col), timeout=15)
+            response = _preview_tile_session.get(TILE_URL_TEMPLATE.format(z=zoom, y=row, x=col), timeout=15)
             if not response.ok:
                 raise ProviderError(f"Esri tile request failed (HTTP {response.status_code})")
             array = np.frombuffer(response.content, dtype=np.uint8)
