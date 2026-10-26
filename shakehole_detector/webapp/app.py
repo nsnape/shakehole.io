@@ -82,6 +82,13 @@ class AddFeaturesRequest(BaseModel):
     features: list[dict]
 
 
+class RemoveByBboxRequest(BaseModel):
+    min_lat: float
+    min_lng: float
+    max_lat: float
+    max_lng: float
+
+
 def _build_provider(name: str):
     if name not in PROVIDERS:
         raise HTTPException(400, f"Unknown provider '{name}'. Choose from: {', '.join(PROVIDERS)}")
@@ -225,3 +232,14 @@ def add_features(set_id: str, request: AddFeaturesRequest) -> dict:
     except sets_store.SetNotFoundError as e:
         raise HTTPException(404, str(e)) from e
     return {**saved_set.summary(), "added": added, "skipped": skipped}
+
+
+@app.post("/api/sets/{set_id}/remove-by-bbox")
+def remove_by_bbox(set_id: str, request: RemoveByBboxRequest) -> dict:
+    try:
+        saved_set, removed = sets_store.remove_features_in_bbox(
+            set_id, request.min_lat, request.min_lng, request.max_lat, request.max_lng
+        )
+    except sets_store.SetNotFoundError as e:
+        raise HTTPException(404, str(e)) from e
+    return {**saved_set.summary(), "removed": removed}

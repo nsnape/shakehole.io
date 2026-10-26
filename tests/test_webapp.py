@@ -327,3 +327,32 @@ def test_import_set_rejects_unsupported_file_type():
         files={"file": ("upload.txt", b"not geojson", "text/plain")},
     )
     assert response.status_code == 400
+
+
+def test_remove_by_bbox_removes_intersecting_features_only():
+    created = client.post("/api/sets", json={"name": "Set"}).json()
+    client.post(
+        f"/api/sets/{created['id']}/features",
+        json={"features": [_sample_feature(lat=54.1, lng=-2.1), _sample_feature(lat=54.5, lng=-2.5)]},
+    )
+
+    response = client.post(
+        f"/api/sets/{created['id']}/remove-by-bbox",
+        json={"min_lat": 54.0995, "min_lng": -2.1005, "max_lat": 54.1005, "max_lng": -2.0995},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["removed"] == 1
+    assert body["count"] == 1
+
+    remaining = client.get(f"/api/sets/{created['id']}").json()
+    assert len(remaining["features"]) == 1
+    assert remaining["features"][0]["properties"]["center"] == [-2.5, 54.5]
+
+
+def test_remove_by_bbox_unknown_set_returns_404():
+    response = client.post(
+        "/api/sets/unknown/remove-by-bbox",
+        json={"min_lat": 0, "min_lng": 0, "max_lat": 1, "max_lng": 1},
+    )
+    assert response.status_code == 404

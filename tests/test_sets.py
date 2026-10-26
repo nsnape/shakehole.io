@@ -135,3 +135,32 @@ def test_import_set_roundtrips_its_own_kmz_export():
     assert len(imported.features) == 2
     labels = {f["properties"]["label"] for f in imported.features}
     assert labels == {"large", "small"}
+
+
+def test_remove_features_in_bbox_removes_only_intersecting_features():
+    created = sets_store.create_set("Set")
+    sets_store.add_features(created.id, [_feature(lat=54.1, lng=-2.1), _feature(lat=54.5, lng=-2.5)])
+
+    # A query box tightly around the first feature only.
+    saved, removed = sets_store.remove_features_in_bbox(created.id, 54.0995, -2.1005, 54.1005, -2.0995)
+    assert removed == 1
+    assert len(saved.features) == 1
+    assert saved.features[0]["properties"]["center"] == [-2.5, 54.5]
+
+    # Persisted to disk too.
+    reloaded = sets_store.get_set(created.id)
+    assert len(reloaded.features) == 1
+
+
+def test_remove_features_in_bbox_keeps_features_outside_box():
+    created = sets_store.create_set("Set")
+    sets_store.add_features(created.id, [_feature(lat=54.1, lng=-2.1)])
+
+    saved, removed = sets_store.remove_features_in_bbox(created.id, 10.0, 10.0, 11.0, 11.0)
+    assert removed == 0
+    assert len(saved.features) == 1
+
+
+def test_remove_features_in_bbox_unknown_set_raises_not_found():
+    with pytest.raises(sets_store.SetNotFoundError):
+        sets_store.remove_features_in_bbox("does-not-exist", 0, 0, 1, 1)

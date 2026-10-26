@@ -232,6 +232,51 @@ def add_features(set_id: str, features: list[dict]) -> tuple[SavedSet, int, int]
     return saved_set, added, skipped
 
 
+def _feature_bbox(feature: dict) -> tuple[float, float, float, float] | None:
+    """Returns (min_lat, min_lng, max_lat, max_lng) for a feature's polygon
+    ring, or None if it has no usable polygon geometry."""
+    geometry = feature.get("geometry", {})
+    coords = geometry.get("coordinates")
+    if geometry.get("type") != "Polygon" or not coords or not coords[0]:
+        return None
+    ring = coords[0]
+    lngs = [point[0] for point in ring]
+    lats = [point[1] for point in ring]
+    return min(lats), min(lngs), max(lats), max(lngs)
+
+
+def _bbox_intersects(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> bool:
+    a_min_lat, a_min_lng, a_max_lat, a_max_lng = a
+    b_min_lat, b_min_lng, b_max_lat, b_max_lng = b
+    return a_min_lat <= b_max_lat and a_max_lat >= b_min_lat and a_min_lng <= b_max_lng and a_max_lng >= b_min_lng
+
+
+def remove_features_in_bbox(
+    set_id: str, min_lat: float, min_lng: float, max_lat: float, max_lng: float
+) -> tuple[SavedSet, int]:
+    """Removes (and permanently discards) every feature in the set whose
+    bounding box intersects the given query box - e.g. for a user drawing a
+    box over false positives they want to delete. Returns the updated set
+    and how many features were removed.
+
+    A feature with no usable polygon geometry is always kept (never matches
+    a query box), rather than being treated as an unconditional match."""
+    saved_set = _load(set_id)
+    query_bbox = (min_lat, min_lng, max_lat, max_lng)
+    kept, removed = [], 0
+    for feature in saved_set.features:
+        bbox = _feature_bbox(feature)
+        if bbox is not None and _bbox_intersects(bbox, query_bbox):
+            removed += 1
+            continue
+        kept.append(feature)
+    if removed:
+        saved_set.features = kept
+        saved_set.updated_at = _now()
+        _save(saved_set)
+    return saved_set, removed
+
+
 def combined_geojson(set_ids: list[str]) -> dict:
     """Combines one or more sets' features into a single FeatureCollection,
     de-duplicating across the selected sets (not just within each one)."""
