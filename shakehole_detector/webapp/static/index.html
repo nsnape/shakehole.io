@@ -665,9 +665,14 @@
       };
     }
 
-    async function syncTickedLayers() {
+    // `force` re-fetches and redraws every currently-ticked set's layer,
+    // even ones already on the map - needed after any mutation that could
+    // change a ticked set's features (add-to-set, rename, delete, import),
+    // since otherwise an already-displayed set's layer would keep showing
+    // stale data until the user manually unticks/reticks it.
+    async function syncTickedLayers(force = false) {
       Object.keys(setLayerGroups).forEach((id) => {
-        if (!tickedSetIds.has(id)) {
+        if (!tickedSetIds.has(id) || force) {
           map.removeLayer(setLayerGroups[id]);
           delete setLayerGroups[id];
         }
@@ -755,7 +760,7 @@
       persistTickedSets();
       renderSetsList();
       updateExportRowVisibility();
-      await syncTickedLayers();
+      await syncTickedLayers(true);
     }
 
     newSetBtn.addEventListener('click', async () => {
