@@ -280,6 +280,37 @@
     const ALL_PARAM_IDS = ['large', 'small'].flatMap((p) => (
       [`${p}-scale-factor`, `${p}-min-neighbors`, `${p}-min-size`, `${p}-max-size`]
     ));
+    const CASCADE_TOGGLE_IDS = ['large-enabled', 'small-enabled'];
+    const PARAMS_STORAGE_KEY = 'shakehole-detector-params';
+
+    // Remember detection settings across page refreshes, same as the map
+    // position above. "Reset to defaults" (further down) persists the
+    // defaults back over whatever was saved, so it still works as an escape
+    // hatch for a bad/forgotten custom value.
+    function persistCascadeParams() {
+      const values = {};
+      for (const id of [...CASCADE_TOGGLE_IDS, ...ALL_PARAM_IDS]) {
+        const input = document.getElementById(id);
+        values[id] = input.type === 'checkbox' ? input.checked : input.value;
+      }
+      localStorage.setItem(PARAMS_STORAGE_KEY, JSON.stringify(values));
+    }
+
+    function loadPersistedCascadeParams() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(PARAMS_STORAGE_KEY));
+        if (!saved) return;
+        for (const id of [...CASCADE_TOGGLE_IDS, ...ALL_PARAM_IDS]) {
+          if (!(id in saved)) continue;
+          const input = document.getElementById(id);
+          if (input.type === 'checkbox') input.checked = Boolean(saved[id]);
+          else input.value = saved[id];
+        }
+      } catch {
+        // Ignore corrupt/missing storage and keep the HTML defaults.
+      }
+    }
+    loadPersistedCascadeParams();
 
     function refreshParamValidity() {
       for (const prefix of ['large', 'small']) {
@@ -325,6 +356,7 @@
       } else {
         detectBtn.title = '';
       }
+      persistCascadeParams();
     }
     largeEnabled.addEventListener('change', updateCascadeToggleUi);
     smallEnabled.addEventListener('change', updateCascadeToggleUi);
@@ -362,6 +394,9 @@
         document.getElementById(`${prefix}-min-size`).value = defaults.minSize;
         document.getElementById(`${prefix}-max-size`).value = defaults.maxSize;
       }
+      // Persist the restored defaults too, overwriting any saved custom
+      // values - otherwise they'd silently reappear on the next refresh.
+      refreshParamValidity();
     });
 
     // Recomputes whether the current box exceeds the active provider's tile
