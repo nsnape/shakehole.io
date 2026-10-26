@@ -3,3 +3,4 @@ requests
 typer
 fastapi
 uvicorn
+python-multipart
