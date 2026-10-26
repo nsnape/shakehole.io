@@ -296,15 +296,22 @@ a command-line tool and a local-only browser UI.
   > 1`, sizes `>= 20`).
   - **AC:** An invalid input is visually flagged (red border) and blocks
     detection (R26) until corrected.
-- **R29.** A **"Reset to defaults"** button must restore all cascade
-  enabled flags and parameter values to the documented defaults (R5) in one
-  click, re-validating and re-persisting (R30) the reset values.
+- **R29.** Three preset buttons — **"Set to low"**, **"Set to medium"**,
+  **"Set to high"** — must each apply a fixed combination of small-cascade
+  `scaleFactor`/`minNeighbors` values in one click (large cascade is
+  identical across all three presets): high = `scaleFactor 1.2`,
+  `minNeighbors 2` (the original tuned defaults, R5); medium =
+  `scaleFactor 2`, `minNeighbors 3`; low = `scaleFactor 2.3`,
+  `minNeighbors 4`. `minSize`/`maxSize` are unaffected by preset choice for
+  either cascade.
+  - **AC:** Applying a preset re-validates and re-persists (R30) the newly
+    applied values immediately.
 - **R30.** All cascade enabled flags and parameter values must be
   **persisted to `localStorage`** on every change and restored on page
   load, so a user's custom tuning survives a page refresh.
-  - **AC:** Persistence must correctly capture a "Reset to defaults" click
-    too — reloading after a reset must show the defaults, not silently
-    revert to whatever custom values were set before the reset.
+  - **AC:** Persistence must correctly capture a preset-button click too —
+    reloading after applying a preset must show that preset's values, not
+    silently revert to whatever custom values were set before it.
   - **AC:** Corrupt/missing storage silently falls back to the
     hardcoded defaults (no error shown to the user), consistent with map
     view persistence (R18).

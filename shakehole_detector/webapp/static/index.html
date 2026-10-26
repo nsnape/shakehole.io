@@ -29,7 +29,7 @@
     .provider-row label { flex: 0 0 auto; white-space: nowrap; }
     .provider-row select { min-width: 0; }
     .param-row input.invalid { border: 2px solid #d33; background: #fee; }
-    #reset-params-btn { width: auto; padding: 4px 8px; margin: 8px 0 0; font-size: 0.85em; }
+    .preset-btn { width: auto; padding: 4px 8px; margin: 8px 4px 0 0; font-size: 0.85em; }
   </style>
 </head>
 <body>
@@ -93,7 +93,9 @@
           <input id="small-max-size" type="number" step="1" min="20" value="49">
         </div>
       </div>
-      <button id="reset-params-btn" type="button">Reset to defaults</button>
+      <button id="preset-low-btn" class="preset-btn" type="button" title="Small cascade: scaleFactor 2.3, minNeighbors 4 (stricter - fewer, higher-confidence small detections). Large cascade is unaffected.">Set to low</button>
+      <button id="preset-medium-btn" class="preset-btn" type="button" title="Small cascade: scaleFactor 2, minNeighbors 3. Large cascade is unaffected.">Set to medium</button>
+      <button id="preset-high-btn" class="preset-btn" type="button" title="Small cascade: scaleFactor 1.2, minNeighbors 2 (the original tuned defaults - more, lower-confidence small detections). Large cascade is unaffected.">Set to high</button>
     </details>
   </div>
 
@@ -299,9 +301,9 @@
     const PARAMS_STORAGE_KEY = 'shakehole-detector-params';
 
     // Remember detection settings across page refreshes, same as the map
-    // position above. "Reset to defaults" (further down) persists the
-    // defaults back over whatever was saved, so it still works as an escape
-    // hatch for a bad/forgotten custom value.
+    // position above. The "Set to low/medium/high" preset buttons (further
+    // down) persist their values back over whatever was saved, so they
+    // still work as an escape hatch for a bad/forgotten custom value.
     function persistCascadeParams() {
       const values = {};
       for (const id of [...CASCADE_TOGGLE_IDS, ...ALL_PARAM_IDS]) {
@@ -401,22 +403,40 @@
     }
 
     // Mirrors DEFAULT_LARGE_PARAMS / DEFAULT_SMALL_PARAMS in detection.py.
-    const DEFAULT_CASCADE_PARAMS = {
-      large: { scaleFactor: 1.9, minNeighbors: 20, minSize: 50, maxSize: 150 },
-      small: { scaleFactor: 1.2, minNeighbors: 2, minSize: 20, maxSize: 49 },
+    // Large cascade is identical across all three presets (not yet tuned
+    // per-sensitivity); only the small cascade's scaleFactor/minNeighbors
+    // vary - minSize/maxSize stay fixed across presets for both cascades.
+    const LARGE_PRESET_PARAMS = { scaleFactor: 1.9, minNeighbors: 20, minSize: 50, maxSize: 150 };
+    const CASCADE_PRESETS = {
+      low: {
+        large: LARGE_PRESET_PARAMS,
+        small: { scaleFactor: 2.3, minNeighbors: 4, minSize: 20, maxSize: 49 },
+      },
+      medium: {
+        large: LARGE_PRESET_PARAMS,
+        small: { scaleFactor: 2, minNeighbors: 3, minSize: 20, maxSize: 49 },
+      },
+      high: {
+        large: LARGE_PRESET_PARAMS,
+        small: { scaleFactor: 1.2, minNeighbors: 2, minSize: 20, maxSize: 49 },
+      },
     };
 
-    document.getElementById('reset-params-btn').addEventListener('click', () => {
-      for (const [prefix, defaults] of Object.entries(DEFAULT_CASCADE_PARAMS)) {
-        document.getElementById(`${prefix}-scale-factor`).value = defaults.scaleFactor;
-        document.getElementById(`${prefix}-min-neighbors`).value = defaults.minNeighbors;
-        document.getElementById(`${prefix}-min-size`).value = defaults.minSize;
-        document.getElementById(`${prefix}-max-size`).value = defaults.maxSize;
+    function applyCascadePreset(preset) {
+      for (const [prefix, params] of Object.entries(CASCADE_PRESETS[preset])) {
+        document.getElementById(`${prefix}-scale-factor`).value = params.scaleFactor;
+        document.getElementById(`${prefix}-min-neighbors`).value = params.minNeighbors;
+        document.getElementById(`${prefix}-min-size`).value = params.minSize;
+        document.getElementById(`${prefix}-max-size`).value = params.maxSize;
       }
-      // Persist the restored defaults too, overwriting any saved custom
+      // Persist the applied preset too, overwriting any saved custom
       // values - otherwise they'd silently reappear on the next refresh.
       refreshParamValidity();
-    });
+    }
+
+    document.getElementById('preset-low-btn').addEventListener('click', () => applyCascadePreset('low'));
+    document.getElementById('preset-medium-btn').addEventListener('click', () => applyCascadePreset('medium'));
+    document.getElementById('preset-high-btn').addEventListener('click', () => applyCascadePreset('high'));
 
     // Recomputes whether the current box exceeds the active provider's tile
     // limit and refreshes the box colour, buttons, and status message
