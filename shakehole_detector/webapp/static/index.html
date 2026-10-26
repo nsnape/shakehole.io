@@ -170,7 +170,18 @@
     // miss, so also offer an explicit button that starts rectangle drawing.
     const drawBtn = document.getElementById('draw-btn');
     drawBtn.addEventListener('click', () => {
-      new L.Draw.Rectangle(map, drawControl.options.draw.rectangle).enable();
+      const handler = new L.Draw.Rectangle(map, drawControl.options.draw.rectangle);
+      handler.enable();
+
+      // Live-restyle the in-progress box red while it's being dragged to a
+      // size that would need more imagery tiles than the backend's safety
+      // limit allows (tiling.py's MAX_TILES), so the user sees it before
+      // releasing the mouse instead of only on a failed Preview/Detect call.
+      const onMouseMove = () => {
+        if (handler._shape) handler._shape.setStyle(shapeStyleForBounds(handler._shape.getBounds()));
+      };
+      map.on('mousemove', onMouseMove);
+      map.once(L.Draw.Event.DRAWSTOP, () => map.off('mousemove', onMouseMove));
     });
 
     const previewLayer = L.layerGroup().addTo(map);
@@ -186,6 +197,45 @@
     const largeEnabled = document.getElementById('large-enabled');
     const smallEnabled = document.getElementById('small-enabled');
     let currentBounds = null;
+    let boxTooBig = false;
+
+    // Mirrors the tile-count math in tiling.py's latlng_to_world_px /
+    // tiles_for_bbox, so the UI can warn about an oversized box before ever
+    // calling the backend (which would reject it with the same MAX_TILES
+    // check). Keep these constants in sync with tiling.py if they change.
+    const REQUEST_SIZE_PX = 640;
+    const USABLE_HEIGHT_PX = 618;
+    const DETECTION_ZOOM = 18;
+    const MAX_TILES = 64;
+    const NORMAL_SHAPE_COLOR = '#3388ff'; // leaflet-draw's default rectangle colour
+    const TOO_BIG_SHAPE_COLOR = '#d33'; // matches the invalid-input red used elsewhere
+
+    function latLngToWorldPx(lat, lng, zoom) {
+      const siny = Math.min(Math.max(Math.sin((lat * Math.PI) / 180), -0.9999), 0.9999);
+      const scale = 256 * 2 ** zoom;
+      const x = scale * (0.5 + lng / 360);
+      const y = scale * (0.5 - Math.log((1 + siny) / (1 - siny)) / (4 * Math.PI));
+      return [x, y];
+    }
+
+    function tileCountForBounds(bounds) {
+      const [topLeftX, topLeftY] = latLngToWorldPx(bounds.getNorth(), bounds.getWest(), DETECTION_ZOOM);
+      const [bottomRightX, bottomRightY] = latLngToWorldPx(bounds.getSouth(), bounds.getEast(), DETECTION_ZOOM);
+      const firstCol = Math.floor(topLeftX / REQUEST_SIZE_PX);
+      const lastCol = Math.floor((bottomRightX - 1e-9) / REQUEST_SIZE_PX);
+      const firstRow = Math.floor(topLeftY / USABLE_HEIGHT_PX);
+      const lastRow = Math.floor((bottomRightY - 1e-9) / USABLE_HEIGHT_PX);
+      return (lastCol - firstCol + 1) * (lastRow - firstRow + 1);
+    }
+
+    function isBoundsTooBig(bounds) {
+      return tileCountForBounds(bounds) > MAX_TILES;
+    }
+
+    function shapeStyleForBounds(bounds) {
+      const color = isBoundsTooBig(bounds) ? TOO_BIG_SHAPE_COLOR : NORMAL_SHAPE_COLOR;
+      return { color, fillColor: color };
+    }
 
     function numVal(id) {
       return Number(document.getElementById(id).value);
@@ -235,11 +285,13 @@
       smallEnabled.closest('.param-group').classList.toggle('disabled', !smallEnabled.checked);
       const anyEnabled = largeEnabled.checked || smallEnabled.checked;
       const invalid = anyParamInvalid();
-      detectBtn.disabled = !anyEnabled || !currentBounds || invalid;
+      detectBtn.disabled = !anyEnabled || !currentBounds || invalid || boxTooBig;
       if (!anyEnabled) {
         detectBtn.title = 'Enable at least one of the large/small cascades to detect.';
       } else if (invalid) {
         detectBtn.title = 'Fix the highlighted invalid detection setting(s) before detecting.';
+      } else if (boxTooBig) {
+        detectBtn.title = `Draw a smaller area - this box needs more than ${MAX_TILES} imagery tiles.`;
       } else {
         detectBtn.title = '';
       }
@@ -286,9 +338,13 @@
       drawnItems.clearLayers();
       drawnItems.addLayer(e.layer);
       currentBounds = e.layer.getBounds();
-      previewBtn.disabled = false;
+      boxTooBig = isBoundsTooBig(currentBounds);
+      e.layer.setStyle(shapeStyleForBounds(currentBounds));
+      previewBtn.disabled = boxTooBig;
       updateCascadeToggleUi();
-      statusEl.textContent = '';
+      statusEl.textContent = boxTooBig
+        ? `This box needs more than ${MAX_TILES} imagery tiles - draw a smaller area.`
+        : '';
       previewLayer.clearLayers();
     });
 
