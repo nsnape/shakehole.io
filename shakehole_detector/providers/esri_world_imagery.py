@@ -46,6 +46,20 @@ _WEB_MERCATOR_SR = 102100
 
 
 class EsriWorldImageryProvider(ImageProvider):
+    # tiling.MAX_TILES (currently 64) exists to bound (billed) Google Static
+    # Maps requests. Esri's imagery is free/unmetered, so this provider can
+    # safely allow a much larger drawn area - tripled here. Read via
+    # getattr() by pipeline.run_detection/fetch_preview_image, so Google
+    # (which has no override) keeps the conservative default.
+    #
+    # Not importing tiling.MAX_TILES directly: tiling.py imports from
+    # shakehole_detector.providers.base, which (via this package's __init__)
+    # transitively imports this module - importing MAX_TILES here would
+    # create a circular import that only fails depending on which module
+    # happens to be imported first. Keep this value in sync with
+    # tiling.MAX_TILES if that ever changes.
+    max_tiles = 64 * 3
+
     def fetch(self, tile: ImageTile) -> bytes:
         center_x, center_y = latlng_to_world_px(tile.center_lat, tile.center_lng, tile.zoom)
         half_w, half_h = tile.width_px / 2, tile.height_px / 2

@@ -1,13 +1,15 @@
 import cv2
 import numpy as np
+import pytest
 
 from shakehole_detector.detection import RawDetection
 from shakehole_detector.pipeline import (Detection, _dedupe,
                                          fetch_preview_image, run_detection,
                                          to_geojson)
 from shakehole_detector.providers.base import ImageProvider, ImageTile
-from shakehole_detector.tiling import (REQUEST_SIZE_PX, TRAINING_ZOOM,
-                                       USABLE_HEIGHT_PX, tiles_for_bbox)
+from shakehole_detector.tiling import (MAX_TILES, REQUEST_SIZE_PX,
+                                       TRAINING_ZOOM, USABLE_HEIGHT_PX,
+                                       tiles_for_bbox)
 
 
 class _StubProvider(ImageProvider):
@@ -210,3 +212,32 @@ def test_fetch_preview_image_prefers_providers_fast_preview_when_available():
     assert bounds == (54.195, -2.113, 54.196, -2.112)
     decoded = cv2.imdecode(np.frombuffer(image_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
     assert decoded is not None
+
+
+def _oversized_bbox_for_default_max_tiles():
+    # Needs 72 tiles at the default zoom - more than the default
+    # tiling.MAX_TILES (64), but comfortably within 3x that (an Esri-like
+    # override of 192).
+    return 54.195471, -2.114841, 54.205455, -2.079113
+
+
+def test_run_detection_honours_a_providers_larger_max_tiles_override():
+    class _BigAllowanceProvider(_CountingStubProvider):
+        max_tiles = MAX_TILES * 3
+
+    min_lat, min_lng, max_lat, max_lng = _oversized_bbox_for_default_max_tiles()
+    # The default-limit stub provider rejects this bbox...
+    with pytest.raises(ValueError, match="exceeds the safety limit"):
+        run_detection(min_lat, min_lng, max_lat, max_lng, provider=_StubProvider(), detector=_StubDetector())
+    # ...but a provider opting into a larger max_tiles allows it through.
+    run_detection(min_lat, min_lng, max_lat, max_lng, provider=_BigAllowanceProvider(), detector=_StubDetector())
+
+
+def test_fetch_preview_image_honours_a_providers_larger_max_tiles_override():
+    class _BigAllowanceProvider(_CountingStubProvider):
+        max_tiles = MAX_TILES * 3
+
+    min_lat, min_lng, max_lat, max_lng = _oversized_bbox_for_default_max_tiles()
+    with pytest.raises(ValueError, match="exceeds the safety limit"):
+        fetch_preview_image(min_lat, min_lng, max_lat, max_lng, provider=_StubProvider())
+    fetch_preview_image(min_lat, min_lng, max_lat, max_lng, provider=_BigAllowanceProvider())

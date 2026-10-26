@@ -222,14 +222,22 @@
 
     // Mirrors the tile-count math in tiling.py's latlng_to_world_px /
     // tiles_for_bbox, so the UI can warn about an oversized box before ever
-    // calling the backend (which would reject it with the same MAX_TILES
-    // check). Keep these constants in sync with tiling.py if they change.
+    // calling the backend (which would reject it with the same tile-count
+    // safety check). Keep these constants in sync with tiling.py if they
+    // change.
     const REQUEST_SIZE_PX = 640;
     const USABLE_HEIGHT_PX = 618;
     const DETECTION_ZOOM = 18;
     const MAX_TILES = 64;
+    // Esri is free/unmetered (unlike Google Static Maps), so it gets a much
+    // larger allowance - mirrors EsriWorldImageryProvider.max_tiles.
+    const MAX_TILES_BY_PROVIDER = { esri: MAX_TILES * 3, google: MAX_TILES };
     const NORMAL_SHAPE_COLOR = '#3388ff'; // leaflet-draw's default rectangle colour
     const TOO_BIG_SHAPE_COLOR = '#d33'; // matches the invalid-input red used elsewhere
+
+    function maxTilesForCurrentProvider() {
+      return MAX_TILES_BY_PROVIDER[providerSelect.value] ?? MAX_TILES;
+    }
 
     function latLngToWorldPx(lat, lng, zoom) {
       const siny = Math.min(Math.max(Math.sin((lat * Math.PI) / 180), -0.9999), 0.9999);
@@ -250,13 +258,14 @@
     }
 
     function isBoundsTooBig(bounds) {
-      return tileCountForBounds(bounds) > MAX_TILES;
+      return tileCountForBounds(bounds) > maxTilesForCurrentProvider();
     }
 
     function shapeStyleForBounds(bounds) {
       const color = isBoundsTooBig(bounds) ? TOO_BIG_SHAPE_COLOR : NORMAL_SHAPE_COLOR;
       return { color, fillColor: color };
     }
+
 
     function numVal(id) {
       return Number(document.getElementById(id).value);
@@ -312,7 +321,7 @@
       } else if (invalid) {
         detectBtn.title = 'Fix the highlighted invalid detection setting(s) before detecting.';
       } else if (boxTooBig) {
-        detectBtn.title = `Draw a smaller area - this box needs more than ${MAX_TILES} imagery tiles.`;
+        detectBtn.title = `Draw a smaller area - this box needs more than ${maxTilesForCurrentProvider()} imagery tiles.`;
       } else {
         detectBtn.title = '';
       }
@@ -355,24 +364,36 @@
       }
     });
 
+    // Recomputes whether the current box exceeds the active provider's tile
+    // limit and refreshes the box colour, buttons, and status message
+    // accordingly. Used both when a new box is drawn and when the imagery
+    // source changes for an already-drawn box (different providers allow
+    // different maximum areas - see MAX_TILES_BY_PROVIDER above).
+    function applyBoxSizeState() {
+      if (!currentBounds) return;
+      boxTooBig = isBoundsTooBig(currentBounds);
+      const layer = drawnItems.getLayers()[0];
+      if (layer) layer.setStyle(shapeStyleForBounds(currentBounds));
+      updatePreviewBtnUi();
+      updateCascadeToggleUi();
+      statusEl.textContent = boxTooBig
+        ? `This box needs more than ${maxTilesForCurrentProvider()} imagery tiles - draw a smaller area.`
+        : '';
+    }
+
     map.on(L.Draw.Event.CREATED, (e) => {
       drawnItems.clearLayers();
       drawnItems.addLayer(e.layer);
       currentBounds = e.layer.getBounds();
-      boxTooBig = isBoundsTooBig(currentBounds);
-      e.layer.setStyle(shapeStyleForBounds(currentBounds));
       previewedKey = null;
-      updatePreviewBtnUi();
-      updateCascadeToggleUi();
-      statusEl.textContent = boxTooBig
-        ? `This box needs more than ${MAX_TILES} imagery tiles - draw a smaller area.`
-        : '';
       previewLayer.clearLayers();
+      applyBoxSizeState();
     });
 
-    // A different imagery source means the preview would show different
-    // imagery even for the same box, so it's no longer "already previewed".
-    providerSelect.addEventListener('change', updatePreviewBtnUi);
+    // A different imagery source can mean the preview would show different
+    // imagery for the same box (no longer "already previewed"), and may
+    // allow a larger/smaller maximum area, so re-check the box against it.
+    providerSelect.addEventListener('change', applyBoxSizeState);
 
     previewBtn.addEventListener('click', async () => {
       if (!currentBounds) return;
