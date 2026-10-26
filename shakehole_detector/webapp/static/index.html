@@ -202,6 +202,10 @@
     // preview covered, so re-clicking Preview without changing either is a
     // no-op instead of re-fetching/re-stitching identical imagery.
     let previewedKey = null;
+    // Same idea for Detect, but also keyed on the detection settings
+    // actually used, so changing provider, box, or any cascade
+    // enabled/scaleFactor/minNeighbors/minSize/maxSize re-enables it.
+    let detectedKey = null;
 
     function currentPreviewKey() {
       if (!currentBounds) return null;
@@ -209,6 +213,17 @@
         currentBounds.getSouth(), currentBounds.getWest(),
         currentBounds.getNorth(), currentBounds.getEast(),
         providerSelect.value,
+      ]);
+    }
+
+    function currentDetectKey() {
+      if (!currentBounds) return null;
+      return JSON.stringify([
+        currentBounds.getSouth(), currentBounds.getWest(),
+        currentBounds.getNorth(), currentBounds.getEast(),
+        providerSelect.value,
+        largeEnabled.checked, smallEnabled.checked,
+        cascadeParams('large'), cascadeParams('small'),
       ]);
     }
 
@@ -346,13 +361,17 @@
       smallEnabled.closest('.param-group').classList.toggle('disabled', !smallEnabled.checked);
       const anyEnabled = largeEnabled.checked || smallEnabled.checked;
       const invalid = anyParamInvalid();
-      detectBtn.disabled = !anyEnabled || !currentBounds || invalid || boxTooBig;
+      const alreadyDetected = !!currentBounds && !invalid && !boxTooBig && detectedKey === currentDetectKey();
+      detectBtn.disabled = !anyEnabled || !currentBounds || invalid || boxTooBig || alreadyDetected;
       if (!anyEnabled) {
         detectBtn.title = 'Enable at least one of the large/small cascades to detect.';
       } else if (invalid) {
         detectBtn.title = 'Fix the highlighted invalid detection setting(s) before detecting.';
       } else if (boxTooBig) {
         detectBtn.title = `Draw a smaller area - this box needs more than ${maxTilesForCurrentProvider()} imagery tiles.`;
+      } else if (alreadyDetected) {
+        detectBtn.title = 'Already detected with this exact box, imagery source, and detection settings - '
+          + 'change one of them to detect again.';
       } else {
         detectBtn.title = '';
       }
@@ -421,6 +440,7 @@
       drawnItems.addLayer(e.layer);
       currentBounds = e.layer.getBounds();
       previewedKey = null;
+      detectedKey = null;
       previewLayer.clearLayers();
       applyBoxSizeState();
     });
@@ -471,6 +491,7 @@
 
     detectBtn.addEventListener('click', async () => {
       if (!currentBounds) return;
+      const detectKey = currentDetectKey();
       detectBtn.disabled = true;
       statusEl.textContent = `Running detection locally using ${providerLabel()} imagery...`;
       resultsLayer.clearLayers();
@@ -509,10 +530,11 @@
         }).addTo(resultsLayer);
 
         statusEl.textContent = `Found ${geojson.features.length} shakehole(s).`;
+        detectedKey = detectKey;
       } catch (e) {
         statusEl.textContent = 'Error: ' + e.message;
       } finally {
-        detectBtn.disabled = false;
+        updateCascadeToggleUi();
       }
     });
   </script>
