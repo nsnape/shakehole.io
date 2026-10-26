@@ -1,5 +1,7 @@
 from unittest.mock import Mock, patch
 
+import cv2
+import numpy as np
 import pytest
 
 from shakehole_detector.providers.base import ImageTile, ProviderError
@@ -69,3 +71,37 @@ def test_esri_fetch_raises_provider_error_on_rejected_request():
     with patch("shakehole_detector.providers.esri_world_imagery.requests.get", return_value=fake_response):
         with pytest.raises(ProviderError, match="Esri World Imagery"):
             provider.fetch(_tile())
+
+
+def _fake_tile_image_response() -> Mock:
+    blank = np.zeros((256, 256, 3), dtype=np.uint8)
+    success, encoded = cv2.imencode(".jpg", blank)
+    assert success
+    return Mock(ok=True, content=encoded.tobytes())
+
+
+def test_esri_fetch_preview_fast_fetches_native_tiles_and_returns_cropped_jpeg():
+    provider = EsriWorldImageryProvider()
+    with patch(
+        "shakehole_detector.providers.esri_world_imagery._preview_tile_session.get",
+        return_value=_fake_tile_image_response(),
+    ) as mock_get:
+        image_bytes = provider.fetch_preview_fast(54.1950, -2.1130, 54.1960, -2.1120, zoom=18)
+
+    assert mock_get.called
+    # Uses the tile pyramid endpoint (fast, CDN-cached), not the slow `export`
+    # endpoint fetch() uses for actual detection imagery.
+    called_url = mock_get.call_args.args[0]
+    assert "/MapServer/tile/" in called_url
+
+    decoded = cv2.imdecode(np.frombuffer(image_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+    assert decoded is not None
+    assert decoded.shape[0] > 0 and decoded.shape[1] > 0
+
+
+def test_esri_fetch_preview_fast_raises_provider_error_on_rejected_tile():
+    provider = EsriWorldImageryProvider()
+    fake_response = Mock(ok=False, status_code=503)
+    with patch("shakehole_detector.providers.esri_world_imagery._preview_tile_session.get", return_value=fake_response):
+        with pytest.raises(ProviderError, match="Esri tile request failed"):
+            provider.fetch_preview_fast(54.1950, -2.1130, 54.1960, -2.1120, zoom=18)

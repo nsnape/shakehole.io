@@ -29,7 +29,7 @@
     .provider-row label { flex: 0 0 auto; white-space: nowrap; }
     .provider-row select { min-width: 0; }
     .param-row input.invalid { border: 2px solid #d33; background: #fee; }
-    #reset-params-btn { width: auto; padding: 4px 8px; margin: 8px 0 0; font-size: 0.85em; }
+    .preset-btn { width: auto; padding: 4px 8px; margin: 8px 4px 0 0; font-size: 0.85em; }
   </style>
 </head>
 <body>
@@ -93,7 +93,9 @@
           <input id="small-max-size" type="number" step="1" min="20" value="49">
         </div>
       </div>
-      <button id="reset-params-btn" type="button">Reset to defaults</button>
+      <button id="preset-low-btn" class="preset-btn" type="button" title="Small cascade: scaleFactor 2.3, minNeighbors 4 (stricter - fewer, higher-confidence small detections). Large cascade is unaffected.">Set to low</button>
+      <button id="preset-medium-btn" class="preset-btn" type="button" title="Small cascade: scaleFactor 2, minNeighbors 3. Large cascade is unaffected.">Set to medium</button>
+      <button id="preset-high-btn" class="preset-btn" type="button" title="Small cascade: scaleFactor 1.2, minNeighbors 2 (the original tuned defaults - more, lower-confidence small detections). Large cascade is unaffected.">Set to high</button>
     </details>
   </div>
 
@@ -170,7 +172,18 @@
     // miss, so also offer an explicit button that starts rectangle drawing.
     const drawBtn = document.getElementById('draw-btn');
     drawBtn.addEventListener('click', () => {
-      new L.Draw.Rectangle(map, drawControl.options.draw.rectangle).enable();
+      const handler = new L.Draw.Rectangle(map, drawControl.options.draw.rectangle);
+      handler.enable();
+
+      // Live-restyle the in-progress box red while it's being dragged to a
+      // size that would need more imagery tiles than the backend's safety
+      // limit allows (tiling.py's MAX_TILES), so the user sees it before
+      // releasing the mouse instead of only on a failed Preview/Detect call.
+      const onMouseMove = () => {
+        if (handler._shape) handler._shape.setStyle(shapeStyleForBounds(handler._shape.getBounds()));
+      };
+      map.on('mousemove', onMouseMove);
+      map.once(L.Draw.Event.DRAWSTOP, () => map.off('mousemove', onMouseMove));
     });
 
     const previewLayer = L.layerGroup().addTo(map);
@@ -186,6 +199,90 @@
     const largeEnabled = document.getElementById('large-enabled');
     const smallEnabled = document.getElementById('small-enabled');
     let currentBounds = null;
+    let boxTooBig = false;
+    // Tracks which (bounds, provider) combination the last successful
+    // preview covered, so re-clicking Preview without changing either is a
+    // no-op instead of re-fetching/re-stitching identical imagery.
+    let previewedKey = null;
+    // Same idea for Detect, but also keyed on the detection settings
+    // actually used, so changing provider, box, or any cascade
+    // enabled/scaleFactor/minNeighbors/minSize/maxSize re-enables it.
+    let detectedKey = null;
+
+    function currentPreviewKey() {
+      if (!currentBounds) return null;
+      return JSON.stringify([
+        currentBounds.getSouth(), currentBounds.getWest(),
+        currentBounds.getNorth(), currentBounds.getEast(),
+        providerSelect.value,
+      ]);
+    }
+
+    function currentDetectKey() {
+      if (!currentBounds) return null;
+      return JSON.stringify([
+        currentBounds.getSouth(), currentBounds.getWest(),
+        currentBounds.getNorth(), currentBounds.getEast(),
+        providerSelect.value,
+        largeEnabled.checked, smallEnabled.checked,
+        cascadeParams('large'), cascadeParams('small'),
+      ]);
+    }
+
+    function updatePreviewBtnUi() {
+      const alreadyPreviewed = !!currentBounds && !boxTooBig && previewedKey === currentPreviewKey();
+      previewBtn.disabled = !currentBounds || boxTooBig || alreadyPreviewed;
+      previewBtn.title = alreadyPreviewed
+        ? 'Already showing the preview for this exact box and imagery source - redraw the area or change the imagery source to preview again.'
+        : '';
+    }
+
+    // Mirrors the tile-count math in tiling.py's latlng_to_world_px /
+    // tiles_for_bbox, so the UI can warn about an oversized box before ever
+    // calling the backend (which would reject it with the same tile-count
+    // safety check). Keep these constants in sync with tiling.py if they
+    // change.
+    const REQUEST_SIZE_PX = 640;
+    const USABLE_HEIGHT_PX = 618;
+    const DETECTION_ZOOM = 18;
+    const MAX_TILES = 64;
+    // Esri is free/unmetered (unlike Google Static Maps), so it gets a much
+    // larger allowance - mirrors EsriWorldImageryProvider.max_tiles.
+    const MAX_TILES_BY_PROVIDER = { esri: MAX_TILES * 3, google: MAX_TILES };
+    const NORMAL_SHAPE_COLOR = '#3388ff'; // leaflet-draw's default rectangle colour
+    const TOO_BIG_SHAPE_COLOR = '#d33'; // matches the invalid-input red used elsewhere
+
+    function maxTilesForCurrentProvider() {
+      return MAX_TILES_BY_PROVIDER[providerSelect.value] ?? MAX_TILES;
+    }
+
+    function latLngToWorldPx(lat, lng, zoom) {
+      const siny = Math.min(Math.max(Math.sin((lat * Math.PI) / 180), -0.9999), 0.9999);
+      const scale = 256 * 2 ** zoom;
+      const x = scale * (0.5 + lng / 360);
+      const y = scale * (0.5 - Math.log((1 + siny) / (1 - siny)) / (4 * Math.PI));
+      return [x, y];
+    }
+
+    function tileCountForBounds(bounds) {
+      const [topLeftX, topLeftY] = latLngToWorldPx(bounds.getNorth(), bounds.getWest(), DETECTION_ZOOM);
+      const [bottomRightX, bottomRightY] = latLngToWorldPx(bounds.getSouth(), bounds.getEast(), DETECTION_ZOOM);
+      const firstCol = Math.floor(topLeftX / REQUEST_SIZE_PX);
+      const lastCol = Math.floor((bottomRightX - 1e-9) / REQUEST_SIZE_PX);
+      const firstRow = Math.floor(topLeftY / USABLE_HEIGHT_PX);
+      const lastRow = Math.floor((bottomRightY - 1e-9) / USABLE_HEIGHT_PX);
+      return (lastCol - firstCol + 1) * (lastRow - firstRow + 1);
+    }
+
+    function isBoundsTooBig(bounds) {
+      return tileCountForBounds(bounds) > maxTilesForCurrentProvider();
+    }
+
+    function shapeStyleForBounds(bounds) {
+      const color = isBoundsTooBig(bounds) ? TOO_BIG_SHAPE_COLOR : NORMAL_SHAPE_COLOR;
+      return { color, fillColor: color };
+    }
+
 
     function numVal(id) {
       return Number(document.getElementById(id).value);
@@ -200,6 +297,37 @@
     const ALL_PARAM_IDS = ['large', 'small'].flatMap((p) => (
       [`${p}-scale-factor`, `${p}-min-neighbors`, `${p}-min-size`, `${p}-max-size`]
     ));
+    const CASCADE_TOGGLE_IDS = ['large-enabled', 'small-enabled'];
+    const PARAMS_STORAGE_KEY = 'shakehole-detector-params';
+
+    // Remember detection settings across page refreshes, same as the map
+    // position above. The "Set to low/medium/high" preset buttons (further
+    // down) persist their values back over whatever was saved, so they
+    // still work as an escape hatch for a bad/forgotten custom value.
+    function persistCascadeParams() {
+      const values = {};
+      for (const id of [...CASCADE_TOGGLE_IDS, ...ALL_PARAM_IDS]) {
+        const input = document.getElementById(id);
+        values[id] = input.type === 'checkbox' ? input.checked : input.value;
+      }
+      localStorage.setItem(PARAMS_STORAGE_KEY, JSON.stringify(values));
+    }
+
+    function loadPersistedCascadeParams() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(PARAMS_STORAGE_KEY));
+        if (!saved) return;
+        for (const id of [...CASCADE_TOGGLE_IDS, ...ALL_PARAM_IDS]) {
+          if (!(id in saved)) continue;
+          const input = document.getElementById(id);
+          if (input.type === 'checkbox') input.checked = Boolean(saved[id]);
+          else input.value = saved[id];
+        }
+      } catch {
+        // Ignore corrupt/missing storage and keep the HTML defaults.
+      }
+    }
+    loadPersistedCascadeParams();
 
     function refreshParamValidity() {
       for (const prefix of ['large', 'small']) {
@@ -235,14 +363,21 @@
       smallEnabled.closest('.param-group').classList.toggle('disabled', !smallEnabled.checked);
       const anyEnabled = largeEnabled.checked || smallEnabled.checked;
       const invalid = anyParamInvalid();
-      detectBtn.disabled = !anyEnabled || !currentBounds || invalid;
+      const alreadyDetected = !!currentBounds && !invalid && !boxTooBig && detectedKey === currentDetectKey();
+      detectBtn.disabled = !anyEnabled || !currentBounds || invalid || boxTooBig || alreadyDetected;
       if (!anyEnabled) {
         detectBtn.title = 'Enable at least one of the large/small cascades to detect.';
       } else if (invalid) {
         detectBtn.title = 'Fix the highlighted invalid detection setting(s) before detecting.';
+      } else if (boxTooBig) {
+        detectBtn.title = `Draw a smaller area - this box needs more than ${maxTilesForCurrentProvider()} imagery tiles.`;
+      } else if (alreadyDetected) {
+        detectBtn.title = 'Already detected with this exact box, imagery source, and detection settings - '
+          + 'change one of them to detect again.';
       } else {
         detectBtn.title = '';
       }
+      persistCascadeParams();
     }
     largeEnabled.addEventListener('change', updateCascadeToggleUi);
     smallEnabled.addEventListener('change', updateCascadeToggleUi);
@@ -268,32 +403,76 @@
     }
 
     // Mirrors DEFAULT_LARGE_PARAMS / DEFAULT_SMALL_PARAMS in detection.py.
-    const DEFAULT_CASCADE_PARAMS = {
-      large: { scaleFactor: 1.9, minNeighbors: 20, minSize: 50, maxSize: 150 },
-      small: { scaleFactor: 1.2, minNeighbors: 2, minSize: 20, maxSize: 49 },
+    // Large cascade is identical across all three presets (not yet tuned
+    // per-sensitivity); only the small cascade's scaleFactor/minNeighbors
+    // vary - minSize/maxSize stay fixed across presets for both cascades.
+    const LARGE_PRESET_PARAMS = { scaleFactor: 1.9, minNeighbors: 20, minSize: 50, maxSize: 150 };
+    const CASCADE_PRESETS = {
+      low: {
+        large: LARGE_PRESET_PARAMS,
+        small: { scaleFactor: 2.3, minNeighbors: 4, minSize: 20, maxSize: 49 },
+      },
+      medium: {
+        large: LARGE_PRESET_PARAMS,
+        small: { scaleFactor: 2, minNeighbors: 3, minSize: 20, maxSize: 49 },
+      },
+      high: {
+        large: LARGE_PRESET_PARAMS,
+        small: { scaleFactor: 1.2, minNeighbors: 2, minSize: 20, maxSize: 49 },
+      },
     };
 
-    document.getElementById('reset-params-btn').addEventListener('click', () => {
-      for (const [prefix, defaults] of Object.entries(DEFAULT_CASCADE_PARAMS)) {
-        document.getElementById(`${prefix}-scale-factor`).value = defaults.scaleFactor;
-        document.getElementById(`${prefix}-min-neighbors`).value = defaults.minNeighbors;
-        document.getElementById(`${prefix}-min-size`).value = defaults.minSize;
-        document.getElementById(`${prefix}-max-size`).value = defaults.maxSize;
+    function applyCascadePreset(preset) {
+      for (const [prefix, params] of Object.entries(CASCADE_PRESETS[preset])) {
+        document.getElementById(`${prefix}-scale-factor`).value = params.scaleFactor;
+        document.getElementById(`${prefix}-min-neighbors`).value = params.minNeighbors;
+        document.getElementById(`${prefix}-min-size`).value = params.minSize;
+        document.getElementById(`${prefix}-max-size`).value = params.maxSize;
       }
-    });
+      // Persist the applied preset too, overwriting any saved custom
+      // values - otherwise they'd silently reappear on the next refresh.
+      refreshParamValidity();
+    }
+
+    document.getElementById('preset-low-btn').addEventListener('click', () => applyCascadePreset('low'));
+    document.getElementById('preset-medium-btn').addEventListener('click', () => applyCascadePreset('medium'));
+    document.getElementById('preset-high-btn').addEventListener('click', () => applyCascadePreset('high'));
+
+    // Recomputes whether the current box exceeds the active provider's tile
+    // limit and refreshes the box colour, buttons, and status message
+    // accordingly. Used both when a new box is drawn and when the imagery
+    // source changes for an already-drawn box (different providers allow
+    // different maximum areas - see MAX_TILES_BY_PROVIDER above).
+    function applyBoxSizeState() {
+      if (!currentBounds) return;
+      boxTooBig = isBoundsTooBig(currentBounds);
+      const layer = drawnItems.getLayers()[0];
+      if (layer) layer.setStyle(shapeStyleForBounds(currentBounds));
+      updatePreviewBtnUi();
+      updateCascadeToggleUi();
+      statusEl.textContent = boxTooBig
+        ? `This box needs more than ${maxTilesForCurrentProvider()} imagery tiles - draw a smaller area.`
+        : '';
+    }
 
     map.on(L.Draw.Event.CREATED, (e) => {
       drawnItems.clearLayers();
       drawnItems.addLayer(e.layer);
       currentBounds = e.layer.getBounds();
-      previewBtn.disabled = false;
-      updateCascadeToggleUi();
-      statusEl.textContent = '';
+      previewedKey = null;
+      detectedKey = null;
       previewLayer.clearLayers();
+      applyBoxSizeState();
     });
+
+    // A different imagery source can mean the preview would show different
+    // imagery for the same box (no longer "already previewed"), and may
+    // allow a larger/smaller maximum area, so re-check the box against it.
+    providerSelect.addEventListener('change', applyBoxSizeState);
 
     previewBtn.addEventListener('click', async () => {
       if (!currentBounds) return;
+      const previewKey = currentPreviewKey();
       previewBtn.disabled = true;
       statusEl.textContent = `Fetching the real ${providerLabel()} imagery for this box...`;
 
@@ -322,15 +501,17 @@
         ]).addTo(previewLayer);
 
         statusEl.textContent = 'Preview loaded (this is exactly what the detector will analyse).';
+        previewedKey = previewKey;
       } catch (e) {
         statusEl.textContent = 'Error: ' + e.message;
       } finally {
-        previewBtn.disabled = false;
+        updatePreviewBtnUi();
       }
     });
 
     detectBtn.addEventListener('click', async () => {
       if (!currentBounds) return;
+      const detectKey = currentDetectKey();
       detectBtn.disabled = true;
       statusEl.textContent = `Running detection locally using ${providerLabel()} imagery...`;
       resultsLayer.clearLayers();
@@ -369,10 +550,11 @@
         }).addTo(resultsLayer);
 
         statusEl.textContent = `Found ${geojson.features.length} shakehole(s).`;
+        detectedKey = detectKey;
       } catch (e) {
         statusEl.textContent = 'Error: ' + e.message;
       } finally {
-        detectBtn.disabled = false;
+        updateCascadeToggleUi();
       }
     });
   </script>
