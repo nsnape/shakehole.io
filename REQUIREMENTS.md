@@ -17,9 +17,10 @@ a command-line tool and a local-only browser UI.
 
 - **Local-only tool**, run on a user's own machine. Not designed, hardened,
   or intended to be deployed as a public/multi-user service.
-- No user accounts, authentication, or persistence beyond a local browser's
-  `localStorage` (map view, detection settings) and an in-process imagery
-  cache (cleared on restart).
+- No user accounts or authentication. Persistence is limited to a local
+  browser's `localStorage` (map view, detection settings, ticked sets), an
+  in-process imagery cache (cleared on restart), and server-side saved-sets
+  files on disk (see §6.1) — there is no database.
 - Detection accuracy is only validated against Google Static Maps imagery at
   zoom 18 (the cascades' training source). Other providers/zoom levels are
   explicitly unvalidated/experimental.
@@ -204,6 +205,48 @@ a command-line tool and a local-only browser UI.
 - **R17. `GET /`** serves the single-page web UI (`index.html`); static
   assets are served under `/static/`.
 
+### 6.1 Saved sets API (`sets.py` + `webapp/app.py`)
+
+- **R31.** Detected shakeholes may be persisted into named **sets**, stored
+  server-side as one GeoJSON-backed JSON file per set under
+  `~/.shakehole_detector/sets` (overridable via the `SHAKEHOLE_SETS_DIR`
+  environment variable).
+  - **AC:** `GET /api/sets` lists all sets (`id`, `name`, `count`,
+    `created_at`, `updated_at`), without their full feature payload.
+  - **AC:** `POST /api/sets` creates a new, empty, named set; rejects
+    (HTTP 400) an empty/whitespace-only name.
+  - **AC:** `GET /api/sets/{id}` returns a single set's full detail,
+    including its features. `PATCH /api/sets/{id}` renames it.
+    `DELETE /api/sets/{id}` removes it permanently. All three return
+    HTTP 404 for an unknown id.
+- **R32.** `POST /api/sets/{id}/features` adds a batch of GeoJSON features
+  (as produced by `/api/detect`) to a set, **de-duplicating** against both
+  the set's existing features and other features in the same batch.
+  - **AC:** Two features are considered duplicates if they share the same
+    `label` **and** their centres are within ~0.5m (haversine distance)
+    **and** their `diameter_m` values differ by ~0.5m or less.
+  - **AC:** The response reports `added` and `skipped` counts, plus the
+    set's updated `count`, so the UI can tell the user how many were new.
+- **R33.** `GET /api/sets/export?ids=<id1,id2,...>&format=geojson|kmz`
+  returns a single combined, de-duplicated export (using the same dedup
+  rule as R32) across all of the given sets' features.
+  - **AC:** `format=geojson` returns a `FeatureCollection` with an
+    `application/geo+json` content type and an `attachment`
+    `Content-Disposition` (so a browser link triggers a file download).
+  - **AC:** `format=kmz` returns a zipped KML (`application/vnd.google-
+    earth.kmz`) containing one `<Placemark>` polygon per feature, with a
+    name/description built from its label and diameter.
+  - **AC:** Rejects (HTTP 400) a missing/empty `ids` list or an
+    unrecognised `format`; HTTP 404 if any given set id doesn't exist.
+- **R34.** `POST /api/sets/import` (multipart form: `name`, `file`) creates
+  a new set from an uploaded file.
+  - **AC:** Accepts this app's own export formats: GeoJSON
+    (`.geojson`/`.json`) and KML/KMZ (`.kml`/`.kmz`, including this app's
+    own `ExtendedData`/polygon convention from R33). Other extensions are
+    rejected with HTTP 400.
+  - **AC:** Imported features are parsed back into the same internal
+    feature shape used elsewhere (label, diameter_m, center, polygon ring).
+
 ## 7. Web UI — browser behaviour (`webapp/static/index.html`)
 
 ### 7.1 Map & drawing
@@ -315,6 +358,46 @@ a command-line tool and a local-only browser UI.
   - **AC:** Corrupt/missing storage silently falls back to the
     hardcoded defaults (no error shown to the user), consistent with map
     view persistence (R18).
+
+### 7.6 Saved sets panel
+
+- **R35.** A **"Saved sets"** panel is displayed on the left side of the
+  map, directly below the Leaflet zoom controls, listing every saved set
+  (R31) as a row with: a tick-box, the set's name and feature count, a
+  rename control, and a delete control.
+  - **AC:** Ticking a set's box fetches and displays all of its features
+    on the map as a distinct, dashed-outline layer (visually
+    distinguishable from live preview/detect results), coloured by label
+    the same way as detect results (magenta=large, cyan=small).
+  - **AC:** Multiple sets may be ticked simultaneously; each contributes
+    its own map layer, and unticking one removes only that set's layer.
+  - **AC:** Ticked sets' layers persist across drawing a new box and
+    running Preview/Detect — they are not cleared by `resultsLayer`
+    updates, only by unticking.
+  - **AC:** Renaming prompts for a new name and calls `PATCH
+    /api/sets/{id}`; deleting asks for confirmation and calls `DELETE
+    /api/sets/{id}`, then removes that set's row and map layer (and its
+    ticked state) immediately.
+- **R36.** When one or more sets are ticked, a **download** control
+  becomes available, offering **GeoJSON** or **KMZ** output, which
+  triggers a browser download of the combined, de-duplicated export (R33)
+  for exactly the ticked sets.
+  - **AC:** The download control is hidden/unavailable whenever zero sets
+    are ticked.
+- **R37.** A **"+ New set"** button creates an empty named set (prompts
+  for a name); an **"Import set…"** control lets the user pick a local
+  `.geojson`/`.json`/`.kml`/`.kmz` file and a name, and imports it via
+  `POST /api/sets/import` (R34).
+- **R38.** After a successful detection run (R26/R27) that found at least
+  one shakehole, an **"Add to set…"** button becomes available in the
+  right-hand detect panel.
+  - **AC:** Clicking it opens a picker listing existing sets (by name and
+    count) plus a "+ Create new set" option (with a name field) and a
+    "Cancel" option; choosing an existing set or creating a new one adds
+    the just-detected features to it via `POST /api/sets/{id}/features`
+    (R32), and the resulting added/skipped counts are shown to the user.
+  - **AC:** The button is hidden again as soon as a new detect run starts,
+    and re-shown only once that run completes with ≥1 result.
 
 ## 8. Non-functional requirements
 
