@@ -30,10 +30,69 @@
     .provider-row select { min-width: 0; }
     .param-row input.invalid { border: 2px solid #d33; background: #fee; }
     .preset-btn { width: auto; padding: 4px 8px; margin: 8px 4px 0 0; font-size: 0.85em; }
+
+    /* Leaflet's default zoom control occupies roughly the top ~76px of the
+       top-left corner; this panel sits directly below it. */
+    #sets-panel {
+      position: absolute; top: 86px; left: 10px; z-index: 1000;
+      background: white; padding: 10px 12px; border-radius: 6px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+      max-width: min(240px, calc(100vw - 20px)); box-sizing: border-box;
+      font-size: 0.85em;
+    }
+    #sets-panel strong { display: block; margin-bottom: 6px; }
+    #sets-list { list-style: none; margin: 0; padding: 0; max-height: 160px; overflow-y: auto; }
+    #sets-list li { display: flex; align-items: center; gap: 4px; padding: 2px 0; }
+    #sets-list li label { flex: 1; display: flex; align-items: center; gap: 4px; cursor: pointer; overflow: hidden; }
+    #sets-list .set-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #sets-list .set-count { color: #666; flex: 0 0 auto; }
+    #sets-list .icon-btn {
+      border: none; background: none; cursor: pointer; padding: 2px 4px; font-size: 1em; flex: 0 0 auto;
+    }
+    #sets-empty { color: #666; margin: 4px 0; }
+    #new-set-btn, #import-set-btn { width: 100%; padding: 6px; margin-top: 6px; cursor: pointer; }
+    #sets-export-row { display: flex; gap: 6px; margin-top: 8px; }
+    #sets-export-row button { flex: 1; padding: 6px; cursor: pointer; }
+    #sets-status { margin-top: 6px; color: #333; white-space: pre-wrap; }
+
+    .modal-overlay {
+      position: absolute; inset: 0; z-index: 2000;
+      background: rgba(0,0,0,0.35);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .modal-box {
+      background: white; border-radius: 6px; padding: 16px;
+      min-width: 240px; max-width: min(320px, calc(100vw - 40px));
+      box-shadow: 0 2px 10px rgba(0,0,0,0.4);
+      font-size: 0.9em;
+    }
+    .modal-box h3 { margin: 0 0 10px; font-size: 1em; }
+    .modal-box button.modal-choice {
+      display: block; width: 100%; text-align: left; padding: 8px; margin-bottom: 6px;
+      cursor: pointer; border: 1px solid #ccc; border-radius: 4px; background: #f7f7f7;
+    }
+    .modal-box button.modal-choice:hover { background: #eee; }
+    .modal-box input[type="text"] { width: 100%; box-sizing: border-box; padding: 6px; margin-bottom: 8px; }
+    .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+    .modal-actions button { padding: 6px 12px; cursor: pointer; }
   </style>
 </head>
 <body>
   <div id="map"></div>
+  <div id="sets-panel">
+    <strong>Saved sets</strong>
+    <ul id="sets-list"></ul>
+    <p id="sets-empty" style="display:none;">No saved sets yet.</p>
+    <button id="new-set-btn" type="button">+ New set</button>
+    <button id="import-set-btn" type="button">Import set&hellip;</button>
+    <input id="import-set-file" type="file" accept=".geojson,.json,.kml,.kmz" style="display:none;">
+    <div id="sets-export-row" style="display:none;">
+      <button id="export-geojson-btn" type="button">Download GeoJSON</button>
+      <button id="export-kmz-btn" type="button">Download KMZ</button>
+    </div>
+    <div id="sets-status"></div>
+  </div>
+  <div id="modal-root"></div>
   <div id="panel">
     <strong>Shakehole Detector</strong>
     <p style="font-size:0.85em;">Click "Draw area", then drag a rectangle on the map.</p>
@@ -47,6 +106,7 @@
     </div>
     <button id="preview-btn" disabled>Preview imagery</button>
     <button id="detect-btn" disabled>Detect shakeholes</button>
+    <button id="add-to-set-btn" style="display:none;">Add to set&hellip;</button>
     <p style="font-size:0.8em; margin: 8px 0 0;">
       <span style="color:magenta;">&#9632;</span> large shakehole &nbsp;
       <span style="color:cyan;">&#9632;</span> small shakehole
@@ -509,10 +569,14 @@
       }
     });
 
+    const addToSetBtn = document.getElementById('add-to-set-btn');
+    let lastDetectedFeatures = [];
+
     detectBtn.addEventListener('click', async () => {
       if (!currentBounds) return;
       const detectKey = currentDetectKey();
       detectBtn.disabled = true;
+      addToSetBtn.style.display = 'none';
       statusEl.textContent = `Running detection locally using ${providerLabel()} imagery...`;
       resultsLayer.clearLayers();
 
@@ -551,12 +615,327 @@
 
         statusEl.textContent = `Found ${geojson.features.length} shakehole(s).`;
         detectedKey = detectKey;
+        lastDetectedFeatures = geojson.features;
+        addToSetBtn.style.display = lastDetectedFeatures.length ? '' : 'none';
       } catch (e) {
         statusEl.textContent = 'Error: ' + e.message;
       } finally {
         updateCascadeToggleUi();
       }
     });
+
+    // ---- Saved sets panel ----------------------------------------------
+    const setsListEl = document.getElementById('sets-list');
+    const setsEmptyEl = document.getElementById('sets-empty');
+    const newSetBtn = document.getElementById('new-set-btn');
+    const importSetBtn = document.getElementById('import-set-btn');
+    const importSetFile = document.getElementById('import-set-file');
+    const exportRow = document.getElementById('sets-export-row');
+    const exportGeojsonBtn = document.getElementById('export-geojson-btn');
+    const exportKmzBtn = document.getElementById('export-kmz-btn');
+    const setsStatusEl = document.getElementById('sets-status');
+    const modalRoot = document.getElementById('modal-root');
+
+    const TICKED_SETS_STORAGE_KEY = 'shakehole-ticked-sets';
+    let sets = [];
+    let tickedSetIds = new Set();
+    const setLayerGroups = {}; // set id -> L.geoJSON layer currently shown on the map
+
+    try {
+      const saved = JSON.parse(localStorage.getItem(TICKED_SETS_STORAGE_KEY));
+      if (Array.isArray(saved)) tickedSetIds = new Set(saved);
+    } catch (e) {
+      // ignore corrupt/legacy localStorage value
+    }
+
+    function persistTickedSets() {
+      localStorage.setItem(TICKED_SETS_STORAGE_KEY, JSON.stringify([...tickedSetIds]));
+    }
+
+    function closeModal() {
+      modalRoot.innerHTML = '';
+    }
+
+    function setLayerStyle(feature) {
+      return {
+        color: feature.properties.label === 'large' ? 'magenta' : 'cyan',
+        weight: 2,
+        fillOpacity: 0.1,
+        dashArray: '4 3',
+      };
+    }
+
+    async function syncTickedLayers() {
+      Object.keys(setLayerGroups).forEach((id) => {
+        if (!tickedSetIds.has(id)) {
+          map.removeLayer(setLayerGroups[id]);
+          delete setLayerGroups[id];
+        }
+      });
+      for (const id of tickedSetIds) {
+        if (setLayerGroups[id]) continue;
+        try {
+          const response = await fetch(`/api/sets/${id}`);
+          if (!response.ok) continue;
+          const data = await response.json();
+          const layer = L.geoJSON({ type: 'FeatureCollection', features: data.features }, {
+            style: setLayerStyle,
+            onEachFeature: (feature, leafletLayer) => {
+              leafletLayer.bindPopup(
+                `${feature.properties.label} shakehole, ~${feature.properties.diameter_m}m (${data.name})`
+              );
+            },
+          });
+          setLayerGroups[id] = layer;
+          layer.addTo(map);
+        } catch (e) {
+          // Set may have been deleted concurrently - skip it.
+        }
+      }
+    }
+
+    function updateExportRowVisibility() {
+      exportRow.style.display = tickedSetIds.size ? '' : 'none';
+    }
+
+    function renderSetsList() {
+      setsListEl.innerHTML = '';
+      setsEmptyEl.style.display = sets.length ? 'none' : '';
+      sets.forEach((s) => {
+        const li = document.createElement('li');
+
+        const label = document.createElement('label');
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = tickedSetIds.has(s.id);
+        checkbox.addEventListener('change', async () => {
+          if (checkbox.checked) tickedSetIds.add(s.id);
+          else tickedSetIds.delete(s.id);
+          persistTickedSets();
+          updateExportRowVisibility();
+          await syncTickedLayers();
+        });
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'set-name';
+        nameSpan.textContent = s.name;
+        nameSpan.title = s.name;
+        const countSpan = document.createElement('span');
+        countSpan.className = 'set-count';
+        countSpan.textContent = `(${s.count})`;
+        label.appendChild(checkbox);
+        label.appendChild(nameSpan);
+        label.appendChild(countSpan);
+        li.appendChild(label);
+
+        const renameBtn = document.createElement('button');
+        renameBtn.type = 'button';
+        renameBtn.className = 'icon-btn';
+        renameBtn.title = 'Rename set';
+        renameBtn.textContent = '\u270E';
+        renameBtn.addEventListener('click', () => renameSet(s));
+        li.appendChild(renameBtn);
+
+        const deleteBtn = document.createElement('button');
+        deleteBtn.type = 'button';
+        deleteBtn.className = 'icon-btn';
+        deleteBtn.title = 'Delete set';
+        deleteBtn.textContent = '\u2715';
+        deleteBtn.addEventListener('click', () => deleteSet(s));
+        li.appendChild(deleteBtn);
+
+        setsListEl.appendChild(li);
+      });
+    }
+
+    async function loadSets() {
+      const response = await fetch('/api/sets');
+      sets = await response.json();
+      const validIds = new Set(sets.map((s) => s.id));
+      tickedSetIds = new Set([...tickedSetIds].filter((id) => validIds.has(id)));
+      persistTickedSets();
+      renderSetsList();
+      updateExportRowVisibility();
+      await syncTickedLayers();
+    }
+
+    newSetBtn.addEventListener('click', async () => {
+      const name = window.prompt('New set name:');
+      if (!name || !name.trim()) return;
+      try {
+        const response = await fetch('/api/sets', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: name.trim() }),
+        });
+        if (!response.ok) throw new Error(await errorMessage(response));
+        setsStatusEl.textContent = '';
+        await loadSets();
+      } catch (e) {
+        setsStatusEl.textContent = 'Error: ' + e.message;
+      }
+    });
+
+    async function renameSet(s) {
+      const name = window.prompt('Rename set:', s.name);
+      if (!name || !name.trim() || name.trim() === s.name) return;
+      try {
+        const response = await fetch(`/api/sets/${s.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: name.trim() }),
+        });
+        if (!response.ok) throw new Error(await errorMessage(response));
+        await loadSets();
+      } catch (e) {
+        setsStatusEl.textContent = 'Error: ' + e.message;
+      }
+    }
+
+    async function deleteSet(s) {
+      if (!window.confirm(`Delete set "${s.name}"? This cannot be undone.`)) return;
+      try {
+        const response = await fetch(`/api/sets/${s.id}`, { method: 'DELETE' });
+        if (!response.ok) throw new Error(await errorMessage(response));
+        tickedSetIds.delete(s.id);
+        persistTickedSets();
+        await loadSets();
+      } catch (e) {
+        setsStatusEl.textContent = 'Error: ' + e.message;
+      }
+    }
+
+    importSetBtn.addEventListener('click', () => importSetFile.click());
+    importSetFile.addEventListener('change', async () => {
+      const file = importSetFile.files[0];
+      importSetFile.value = '';
+      if (!file) return;
+      const defaultName = file.name.replace(/\.[^./\\]+$/, '');
+      const name = window.prompt('Name for imported set:', defaultName);
+      if (!name || !name.trim()) return;
+      const formData = new FormData();
+      formData.append('name', name.trim());
+      formData.append('file', file);
+      try {
+        const response = await fetch('/api/sets/import', { method: 'POST', body: formData });
+        if (!response.ok) throw new Error(await errorMessage(response));
+        setsStatusEl.textContent = 'Set imported.';
+        await loadSets();
+      } catch (e) {
+        setsStatusEl.textContent = 'Error: ' + e.message;
+      }
+    });
+
+    function downloadExport(format) {
+      const ids = [...tickedSetIds].join(',');
+      if (!ids) return;
+      const url = `/api/sets/export?ids=${encodeURIComponent(ids)}&format=${format}`;
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = '';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+
+    exportGeojsonBtn.addEventListener('click', () => downloadExport('geojson'));
+    exportKmzBtn.addEventListener('click', () => downloadExport('kmz'));
+
+    async function submitAddToSet(setId, features) {
+      closeModal();
+      try {
+        const response = await fetch(`/api/sets/${setId}/features`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ features }),
+        });
+        if (!response.ok) throw new Error(await errorMessage(response));
+        const body = await response.json();
+        setsStatusEl.textContent = `Added ${body.added} to "${body.name}", skipped ${body.skipped} duplicate(s).`;
+        await loadSets();
+      } catch (e) {
+        setsStatusEl.textContent = 'Error: ' + e.message;
+      }
+    }
+
+    function showAddToSetModal(features) {
+      const overlay = document.createElement('div');
+      overlay.className = 'modal-overlay';
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) closeModal();
+      });
+
+      const box = document.createElement('div');
+      box.className = 'modal-box';
+
+      const title = document.createElement('h3');
+      title.textContent = 'Add to set';
+      box.appendChild(title);
+
+      if (!sets.length) {
+        const p = document.createElement('p');
+        p.style.fontSize = '0.85em';
+        p.textContent = 'No sets yet - create one below.';
+        box.appendChild(p);
+      } else {
+        sets.forEach((s) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'modal-choice';
+          btn.textContent = `${s.name} (${s.count})`;
+          btn.addEventListener('click', () => submitAddToSet(s.id, features));
+          box.appendChild(btn);
+        });
+      }
+
+      const newInput = document.createElement('input');
+      newInput.type = 'text';
+      newInput.placeholder = 'New set name';
+      box.appendChild(newInput);
+
+      const newBtn = document.createElement('button');
+      newBtn.type = 'button';
+      newBtn.className = 'modal-choice';
+      newBtn.textContent = '+ Create new set';
+      newBtn.addEventListener('click', async () => {
+        const name = newInput.value.trim();
+        if (!name) {
+          newInput.focus();
+          return;
+        }
+        try {
+          const response = await fetch('/api/sets', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name }),
+          });
+          if (!response.ok) throw new Error(await errorMessage(response));
+          const created = await response.json();
+          sets.push(created);
+          await submitAddToSet(created.id, features);
+        } catch (e) {
+          setsStatusEl.textContent = 'Error: ' + e.message;
+        }
+      });
+      box.appendChild(newBtn);
+
+      const actions = document.createElement('div');
+      actions.className = 'modal-actions';
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.addEventListener('click', closeModal);
+      actions.appendChild(cancelBtn);
+      box.appendChild(actions);
+
+      overlay.appendChild(box);
+      modalRoot.appendChild(overlay);
+    }
+
+    addToSetBtn.addEventListener('click', () => {
+      if (lastDetectedFeatures.length) showAddToSetModal(lastDetectedFeatures);
+    });
+
+    loadSets();
   </script>
 </body>
 </html>
