@@ -1,10 +1,18 @@
+import pytest
 from fastapi.testclient import TestClient
 
+from shakehole_detector import sets as sets_store
 from shakehole_detector.pipeline import Detection
 from shakehole_detector.providers.base import ProviderError
 from shakehole_detector.webapp.app import app
 
 client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_sets_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv(sets_store.SETS_DIR_ENV_VAR, str(tmp_path / "sets"))
+    yield
 
 
 def test_index_serves_html():
@@ -218,3 +226,104 @@ def test_preview_endpoint_surfaces_provider_error_as_400_not_bare_500(monkeypatc
 
     assert response.status_code == 400
     assert "not authorized" in response.json()["detail"]
+
+
+def _sample_feature(label="large", lat=54.1, lng=-2.1, diameter_m=10.0):
+    return {
+        "type": "Feature",
+        "geometry": {
+            "type": "Polygon",
+            "coordinates": [[[lng - 0.0001, lat - 0.0001], [lng + 0.0001, lat - 0.0001],
+                             [lng + 0.0001, lat + 0.0001], [lng - 0.0001, lat + 0.0001],
+                             [lng - 0.0001, lat - 0.0001]]],
+        },
+        "properties": {"label": label, "diameter_m": diameter_m, "center": [lng, lat]},
+    }
+
+
+def test_sets_crud_lifecycle_via_api():
+    assert client.get("/api/sets").json() == []
+
+    created = client.post("/api/sets", json={"name": "My set 1"}).json()
+    assert created["name"] == "My set 1"
+    assert created["count"] == 0
+
+    listed = client.get("/api/sets").json()
+    assert len(listed) == 1 and listed[0]["id"] == created["id"]
+
+    add_response = client.post(
+        f"/api/sets/{created['id']}/features", json={"features": [_sample_feature(), _sample_feature()]}
+    )
+    assert add_response.status_code == 200
+    body = add_response.json()
+    assert body["added"] == 1 and body["skipped"] == 1  # second is a duplicate of the first
+    assert body["count"] == 1
+
+    fetched = client.get(f"/api/sets/{created['id']}").json()
+    assert len(fetched["features"]) == 1
+
+    renamed = client.patch(f"/api/sets/{created['id']}", json={"name": "Renamed"}).json()
+    assert renamed["name"] == "Renamed"
+
+    delete_response = client.delete(f"/api/sets/{created['id']}")
+    assert delete_response.status_code == 200
+    assert client.get("/api/sets").json() == []
+
+
+def test_get_rename_delete_unknown_set_returns_404():
+    assert client.get("/api/sets/unknown").status_code == 404
+    assert client.patch("/api/sets/unknown", json={"name": "x"}).status_code == 404
+    assert client.delete("/api/sets/unknown").status_code == 404
+    assert client.post("/api/sets/unknown/features", json={"features": []}).status_code == 404
+
+
+def test_export_sets_as_geojson():
+    created = client.post("/api/sets", json={"name": "Set"}).json()
+    client.post(f"/api/sets/{created['id']}/features", json={"features": [_sample_feature()]})
+
+    response = client.get("/api/sets/export", params={"ids": created["id"], "format": "geojson"})
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/geo+json")
+    body = response.json()
+    assert body["type"] == "FeatureCollection"
+    assert len(body["features"]) == 1
+
+
+def test_export_sets_as_kmz():
+    created = client.post("/api/sets", json={"name": "Set"}).json()
+    client.post(f"/api/sets/{created['id']}/features", json={"features": [_sample_feature()]})
+
+    response = client.get("/api/sets/export", params={"ids": created["id"], "format": "kmz"})
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/vnd.google-earth.kmz"
+    assert response.content[:2] == b"PK"  # zip file signature
+
+
+def test_export_sets_rejects_unknown_format():
+    created = client.post("/api/sets", json={"name": "Set"}).json()
+    response = client.get("/api/sets/export", params={"ids": created["id"], "format": "shapefile"})
+    assert response.status_code == 400
+
+
+def test_import_set_from_geojson_upload():
+    import json
+
+    content = json.dumps({"type": "FeatureCollection", "features": [_sample_feature()]}).encode("utf-8")
+    response = client.post(
+        "/api/sets/import",
+        data={"name": "Imported"},
+        files={"file": ("upload.geojson", content, "application/geo+json")},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["name"] == "Imported"
+    assert body["count"] == 1
+
+
+def test_import_set_rejects_unsupported_file_type():
+    response = client.post(
+        "/api/sets/import",
+        data={"name": "Imported"},
+        files={"file": ("upload.txt", b"not geojson", "text/plain")},
+    )
+    assert response.status_code == 400
