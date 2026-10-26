@@ -1,0 +1,349 @@
+# Shakehole Detector — Requirements & Acceptance Criteria
+
+This document describes what the application actually does today, derived
+from the current implementation. It's intended as a reference for future
+changes (what must keep working) and as a spec for anyone rebuilding or
+extending a part of the system. It is **not** a roadmap or wishlist.
+
+## 1. Purpose
+
+Detect shakeholes (sinkholes) in satellite/aerial imagery over a
+user-specified geographic bounding box, using two pre-trained OpenCV Haar
+cascade classifiers ("large" and "small" shakehole models), and report each
+detection as a geocoded point with an estimated diameter. Available as both
+a command-line tool and a local-only browser UI.
+
+## 2. Scope & non-goals
+
+- **Local-only tool**, run on a user's own machine. Not designed, hardened,
+  or intended to be deployed as a public/multi-user service.
+- No user accounts, authentication, or persistence beyond a local browser's
+  `localStorage` (map view, detection settings) and an in-process imagery
+  cache (cleared on restart).
+- Detection accuracy is only validated against Google Static Maps imagery at
+  zoom 18 (the cascades' training source). Other providers/zoom levels are
+  explicitly unvalidated/experimental.
+- No retraining, labelling, or model-improvement workflow — the two bundled
+  cascade `.xml` files are fixed inputs, used as-is.
+
+## 3. Core domain requirements
+
+### 3.1 Bounding box tiling (`tiling.py`)
+
+- **R1.** Given a bounding box (`min_lat`, `min_lng`, `max_lat`, `max_lng`)
+  and a zoom level, the system must compute the minimal, non-overlapping set
+  of imagery tiles that together fully cover the box, aligned to the
+  standard Web Mercator world-pixel grid at that zoom.
+  - **AC:** Tiles are deterministic — the same bbox + zoom always produces
+    the same tile grid (same `col`/`row` values), regardless of how many
+    times it's requested.
+  - **AC:** `min_lat < max_lat` and `min_lng < max_lng` must hold; otherwise
+    the request is rejected with a clear `ValueError`.
+- **R2.** Each tile request must match the exact pixel dimensions
+  (640×640, with the bottom 22px logo strip cropped to 640×618 usable) that
+  the bundled cascades were trained against, so coordinate math (pixel →
+  lat/lng) stays exact at any latitude.
+  - **AC:** `Tile.bounds` and `Tile.pixel_to_latlng(...)` round-trip
+    correctly against `latlng_to_world_px`/`world_px_to_latlng`.
+- **R3.** A single tiling request must be rejected if it would require more
+  imagery tiles than a safety limit, to prevent an oversized box or
+  accidentally low zoom from triggering an excessive number of (potentially
+  billed) provider requests.
+  - **AC:** Default limit is 64 tiles (8×8 grid) for providers that don't
+    override it (e.g. Google Static Maps, which bills per request).
+  - **AC:** A provider may opt into a larger limit via an optional
+    `max_tiles` attribute (Esri World Imagery sets 192 — 3× default — since
+    it's free/unmetered).
+  - **AC:** Exceeding the limit raises a `ValueError` with a message stating
+    the tile count needed, the limit, and that a smaller area or lower zoom
+    will help — before any imagery is fetched.
+
+### 3.2 Detection (`detection.py`)
+
+- **R4.** The system must load both bundled Haar cascades
+  (`cascade_8_s12_pos733.xml` "large", `cascade_8_s19_pos600.xml` "small")
+  and run OpenCV `detectMultiScale` against each tile's image.
+  - **AC:** Either cascade can be independently enabled/disabled per
+    detection run; running with zero cascades enabled is rejected (see R10).
+- **R5.** Each cascade's `detectMultiScale` parameters (`scaleFactor`,
+  `minNeighbors`, `minSize`, `maxSize`) must be overridable per run, not
+  hardcoded, since they are empirically tuned and may need adjusting per
+  area/imagery.
+  - **AC:** Defaults match the original hand-tuned values: large
+    (`scaleFactor=1.9`, `minNeighbors=20`, `minSize=(50,50)`,
+    `maxSize=(150,150)`); small (`scaleFactor=1.2`, `minNeighbors=2`,
+    `minSize=(20,20)`, `maxSize=(49,49)`).
+  - **AC:** Both cascades were trained on 20×20 windows, so a `minSize`
+    below `(20, 20)` has no effect (OpenCV clamps it up internally) —
+    documented, not silently "fixed" by the code.
+- **R6.** Detection must run on a greyscale conversion of each tile image
+  (the cascades were trained on greyscale-derived imagery); running on raw
+  BGR bytes must not happen, as it silently degrades accuracy.
+
+### 3.3 Pipeline orchestration (`pipeline.py`)
+
+- **R7.** `run_detection(...)` must, for a given bbox + provider:
+  1. Compute the tile grid for the bbox (honouring the provider's
+     `max_tiles` override, if any).
+  2. Fetch all tiles' imagery concurrently (bounded by a max-concurrency
+     limit; 8 for `run_detection`'s normal per-tile fetch path).
+  3. Run both enabled cascades over every tile.
+  4. Convert each raw pixel detection to a geocoded `Detection`
+     (lat/lng centre, bbox corners, estimated diameter in metres, label).
+  5. De-duplicate detections of the same label whose centres are within 5m
+     of each other (handles the same shakehole being picked up twice across
+     adjacent, overlapping-edge tiles).
+  6. Filter out any detection whose centre falls outside the originally
+     requested bbox (tiles are grid-snapped and necessarily extend slightly
+     past the exact request).
+  - **AC:** Diameter estimation accounts for latitude (Web Mercator's
+    metres-per-pixel scale shrinks moving away from the equator).
+  - **AC:** Output is returned as a list of `Detection` objects convertible
+    to a GeoJSON `FeatureCollection` via `to_geojson(...)`, with `label`,
+    `diameter_m` (rounded to 2dp), and `center` (`[lng, lat]`) properties,
+    and a polygon geometry matching each detection's pixel bounding box.
+- **R8.** Successfully fetched tile imagery bytes must be cached in-process,
+  keyed by provider type + API key + exact tile grid cell, so that running
+  Preview then Detect (or Detect twice) over the same unchanged box/provider
+  only fetches each tile from the provider once.
+  - **AC:** Cache is bounded (256 entries, LRU eviction) and cleared on
+    server restart; no other invalidation (satellite imagery for a given
+    tile doesn't change on short timescales).
+  - **AC:** Different providers or API keys never share cache entries, even
+    for the same tile grid cell.
+- **R9.** `fetch_preview_image(...)` must return exactly the imagery
+  `run_detection` would analyse for the same bbox/provider/zoom, stitched
+  into one cropped JPEG plus the exact bounds it covers — **unless** the
+  provider implements an optional `fetch_preview_fast(...)` method, in which
+  case that fast path is used instead for preview purposes only (detection
+  itself is never affected by this).
+  - **AC:** The same tile-count safety check `run_detection` enforces (R3)
+    must also be enforced here, before any imagery fetch — including via the
+    fast path, which must not be usable to bypass the limit.
+  - **AC:** For Esri, `fetch_preview_fast` fetches from Esri's pre-rendered,
+    CDN-cached tile pyramid (not the slow, uncached `export` endpoint used
+    for real detection) for a fast approximate preview; it is visually
+    equivalent but not necessarily byte-identical to the `export`-based
+    image for the same area.
+
+## 4. Imagery providers (`providers/`)
+
+- **R10.** Providers must be pluggable behind a common `ImageProvider`
+  interface (`fetch(tile) -> bytes`), so tiling/detection/pipeline code
+  never needs to change to add a new source.
+- **R11. Google Static Maps provider** (`GoogleStaticMapsProvider`):
+  - **AC:** Requires an API key, supplied via constructor arg or the
+    `GOOGLE_MAPS_API_KEY` environment variable; missing key raises a clear
+    `ValueError` before any network call.
+  - **AC:** This is the cascades' training imagery source — the recommended
+    default for trustworthy detection accuracy.
+  - **AC:** Request failures are surfaced as a `ProviderError` with a
+    human-readable reason, distinguishing text/JSON error bodies (included
+    verbatim, truncated) from binary error images (replaced with a
+    guidance message, e.g. "likely a quota/billing limit" for HTTP 403).
+- **R12. Esri World Imagery provider** (`EsriWorldImageryProvider`):
+  - **AC:** No API key required.
+  - **AC:** Detection imagery is requested in Web Mercator (`imageSR` =
+    102100) even though the bbox is supplied in WGS84 (`bboxSR` = 4326), so
+    the returned raster isn't skewed/sheared relative to the tiling math's
+    assumptions.
+  - **AC:** `max_tiles` is 3× the default safety limit (192 vs 64), since
+    this provider is free/unmetered.
+  - **AC:** Implements the fast-preview path (R9) using the tile pyramid
+    endpoint with a shared, connection-pooled `requests.Session` and up to
+    32 concurrent tile fetches, so large previews remain fast even near the
+    tripled area limit.
+  - **AC:** Detection accuracy against this provider is explicitly
+    documented as unverified/experimental (cascades were trained only on
+    Google imagery).
+
+## 5. Command-line interface (`cli.py`)
+
+- **R13.** `shakehole detect --min-lat ... --min-lng ... --max-lat ...
+  --max-lng ... [--output FILE] [--provider NAME] [--api-key KEY] [--zoom N]
+  [cascade param flags...]` must run detection over the given bbox and
+  write a GeoJSON `FeatureCollection` to `--output` (default
+  `shakeholes.geojson`).
+  - **AC:** `--provider` accepts any registered provider name; an unknown
+    name is rejected with the list of valid choices.
+  - **AC:** All cascade `detectMultiScale` parameters (large/small ×
+    scaleFactor/minNeighbors/minSize/maxSize) are exposed as flags,
+    defaulting to the tuned defaults (R5).
+  - **AC:** `--zoom` defaults to 18 (`TRAINING_ZOOM`, matching the cascades'
+    training imagery).
+  - **AC:** Provider/tiling errors (`ProviderError`, `ValueError`) are
+    surfaced as a CLI parameter error with the underlying message, not a
+    raw stack trace.
+  - **AC:** On success, prints the number of detections found and the
+    output file path.
+- **R14.** `shakehole serve [--host 127.0.0.1] [--port 8000]` must start the
+  local web UI (FastAPI app) via `uvicorn`.
+  - **AC:** Default bind address is `127.0.0.1` (localhost-only); the help
+    text explicitly recommends keeping it that way.
+
+## 6. Web UI — backend API (`webapp/app.py`)
+
+- **R15. `POST /api/detect`** — body: bbox, `provider` (default `esri`),
+  `zoom` (default 18), `large_enabled`/`small_enabled` (default both
+  `true`), `large_params`/`small_params` (each scaleFactor/minNeighbors/
+  minSize/maxSize, defaulting to the tuned defaults).
+  - **AC:** Rejects (HTTP 400) if both `large_enabled` and `small_enabled`
+    are `false`, with a clear message.
+  - **AC:** Rejects (HTTP 400) an unknown `provider` name, listing valid
+    choices.
+  - **AC:** Surfaces pipeline `ValueError`/`ProviderError` as HTTP 400 with
+    the underlying message (e.g. oversized bbox, provider request failure).
+  - **AC:** Returns a GeoJSON `FeatureCollection` of detections on success.
+- **R16. `POST /api/preview`** — body: bbox, `provider`, `zoom`.
+  - **AC:** Returns `image_data_url` (a base64 `data:image/jpeg;base64,...`
+    string) and `bounds` (`south`/`west`/`north`/`east`) for the exact
+    imagery the given bbox/provider/zoom would be detected against (or the
+    fast-path equivalent, R9).
+  - **AC:** Same error handling as `/api/detect` for unknown providers and
+    pipeline errors.
+- **R17. `GET /`** serves the single-page web UI (`index.html`); static
+  assets are served under `/static/`.
+
+## 7. Web UI — browser behaviour (`webapp/static/index.html`)
+
+### 7.1 Map & drawing
+
+- **R18.** The map must default to a fixed starting view (Pennines area,
+  zoom 15) matching the original project's test area, but **remember the
+  user's last map position/zoom across page refreshes** via `localStorage`.
+  - **AC:** On load, if a valid saved `{lat, lng, zoom}` exists, it's used
+    instead of the default; corrupt/missing storage silently falls back to
+    the default (no error shown to the user).
+  - **AC:** The saved view updates on every map pan/zoom (`moveend`).
+- **R19.** Two basemap layers must be selectable via a layers control
+  (bottom-left): **Street (OpenStreetMap)** (default, shown on load) and
+  **Satellite (Esri, no key needed)**. Switching basemap layers is purely
+  visual and never changes what imagery is fetched for detection.
+- **R20.** A **"Draw area"** button must start rectangle-drawing mode
+  (in addition to/instead of relying on the default Leaflet.draw toolbar
+  icon, which is easy to miss). Drawing a new rectangle replaces any
+  previously drawn box.
+- **R21.** While a rectangle is actively being dragged (before the mouse is
+  released), it must be **live-restyled red** if its current size would
+  exceed the current provider's tile-count safety limit, and restyled back
+  to the normal colour if it's reduced back under the limit — i.e. the user
+  sees the "too big" state dynamically while resizing, not only after
+  releasing the mouse or submitting a request.
+  - **AC:** The same restyle (and the Preview/Detect button disabled state)
+    also applies to the box **after** it's finished being drawn, and
+    updates live if the **imagery source is changed** afterwards (since the
+    tile-count limit is provider-specific) — the box doesn't need to be
+    redrawn to reflect a provider change.
+
+### 7.2 Imagery source selection
+
+- **R22.** An **"Imagery source"** dropdown (Esri default, Google Static
+  Maps alternative) controls which provider is actually fetched/analysed
+  for Preview and Detect — independent of the basemap layer shown while
+  drawing (R19).
+- **R23.** Each provider has its own maximum drawable area, mirrored
+  client-side from the backend's per-provider `max_tiles` (R3): Esri allows
+  3× the tiles Google does. The UI must reject (grey out + explain via
+  tooltip) an oversized box *before* calling the backend, using the same
+  tile-count math as `tiling.py`.
+
+### 7.3 Preview imagery
+
+- **R24.** A **"Preview imagery"** button, enabled only when a valid
+  (non-oversized) box is drawn, must fetch and overlay the actual imagery
+  the detector would analyse for the current box + imagery source, via
+  `/api/preview` — so the user can verify what will be analysed without
+  needing any Google Maps JavaScript API key in the browser.
+- **R25.** Once a preview has successfully loaded for the box's exact
+  bounds + currently selected imagery source, the Preview button must
+  become disabled (with an explanatory tooltip) to prevent redundant
+  re-fetches of identical imagery, and must **automatically re-enable** if
+  the box is redrawn or the imagery source is changed.
+
+### 7.4 Detection
+
+- **R26.** A **"Detect shakeholes"** button, enabled only when: a valid
+  (non-oversized) box is drawn, at least one cascade is enabled, and all
+  visible detection-setting inputs are valid, must call `/api/detect` with
+  the current box, imagery source, and cascade settings, and render
+  returned detections on the map (magenta polygons for "large", cyan for
+  "small"; clicking a polygon's popup shows its label and estimated
+  diameter).
+  - **AC:** Both cascade checkboxes unchecked disables the button with an
+    explanatory tooltip (mirrors backend rejection, R15).
+  - **AC:** Any invalid detection-setting input (see R28) disables the
+    button with an explanatory tooltip, taking priority appropriately
+    alongside the other disabled reasons.
+- **R27.** Once detection has successfully completed for the box's exact
+  bounds + currently selected imagery source **and** the exact cascade
+  enabled flags + all cascade parameters used, the Detect button must
+  become disabled (with an explanatory tooltip) to prevent redundant
+  re-runs of an identical request, and must **automatically re-enable** if
+  any of the following change: the drawn box, the imagery source, either
+  cascade's enabled state, or any cascade parameter value.
+  - **AC:** A failed detect attempt must not incorrectly leave the button
+    permanently disabled or permanently enabled — button/tooltip state
+    after an error must reflect the same live rules as any other state
+    change (i.e. re-evaluated via the same central disabled/title
+    computation used elsewhere, not a hardcoded reset).
+
+### 7.5 Advanced detection settings
+
+- **R28.** An expandable "Advanced detection settings" panel must expose,
+  per cascade (large/small): an enabled checkbox, and numeric inputs for
+  `scaleFactor`, `minNeighbors`, `minSize`, `maxSize` — each with an
+  explanatory tooltip and basic client-side validation (e.g. `scaleFactor
+  > 1`, sizes `>= 20`).
+  - **AC:** An invalid input is visually flagged (red border) and blocks
+    detection (R26) until corrected.
+- **R29.** A **"Reset to defaults"** button must restore all cascade
+  enabled flags and parameter values to the documented defaults (R5) in one
+  click, re-validating and re-persisting (R30) the reset values.
+- **R30.** All cascade enabled flags and parameter values must be
+  **persisted to `localStorage`** on every change and restored on page
+  load, so a user's custom tuning survives a page refresh.
+  - **AC:** Persistence must correctly capture a "Reset to defaults" click
+    too — reloading after a reset must show the defaults, not silently
+    revert to whatever custom values were set before the reset.
+  - **AC:** Corrupt/missing storage silently falls back to the
+    hardcoded defaults (no error shown to the user), consistent with map
+    view persistence (R18).
+
+## 8. Non-functional requirements
+
+- **NFR1 (Performance — tile fetch concurrency).** Imagery tile fetches for
+  both real detection and (non-fast-path) preview stitching must run
+  concurrently, not sequentially, since each is an independent network-bound
+  request.
+- **NFR2 (Performance — Esri preview).** The Esri fast-preview path must
+  remain usably fast (low single-digit seconds) even for boxes near the
+  provider's tripled area limit, via HTTP connection reuse (shared
+  `requests.Session` with a pool sized to match fetch concurrency) and
+  sufficient concurrency (32) — a "fast path" sized for a smaller limit must
+  be re-benchmarked whenever that limit increases, since costs don't
+  necessarily scale linearly.
+- **NFR3 (Safety).** No feature may allow a single UI action or CLI
+  invocation to bypass the per-provider tile-count safety limit (R3),
+  including via the fast-preview path.
+- **NFR4 (Local-only).** The web server binds to `127.0.0.1` by default and
+  is explicitly documented as not intended for public/multi-user hosting;
+  the only secret (Google Maps API key) is read server-side only and never
+  sent to the browser.
+- **NFR5 (Graceful degradation).** Corrupt or missing `localStorage` data
+  (map view, detection settings) must never crash the UI — always fall back
+  to hardcoded defaults silently.
+- **NFR6 (Code quality gates).** All Python changes must pass the existing
+  `pytest` suite and `flake8 shakehole_detector tests` with no new failures
+  before being considered complete.
+
+## 9. Explicitly out of scope / known limitations
+
+- Detection accuracy is unverified for any imagery source other than Google
+  Static Maps at zoom 18, and for any provider/zoom not used in the
+  cascades' original training.
+- No automated accuracy/precision-recall evaluation harness exists; cascade
+  tuning is manual, via the exposed `detectMultiScale` parameters.
+- No multi-user concurrency guarantees beyond what FastAPI/Starlette provide
+  by default — not a target usage pattern for a local-only tool.
+- No mobile/responsive design target beyond the existing panel's
+  `max-width` accommodation for narrow viewports.
