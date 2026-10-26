@@ -198,6 +198,27 @@
     const smallEnabled = document.getElementById('small-enabled');
     let currentBounds = null;
     let boxTooBig = false;
+    // Tracks which (bounds, provider) combination the last successful
+    // preview covered, so re-clicking Preview without changing either is a
+    // no-op instead of re-fetching/re-stitching identical imagery.
+    let previewedKey = null;
+
+    function currentPreviewKey() {
+      if (!currentBounds) return null;
+      return JSON.stringify([
+        currentBounds.getSouth(), currentBounds.getWest(),
+        currentBounds.getNorth(), currentBounds.getEast(),
+        providerSelect.value,
+      ]);
+    }
+
+    function updatePreviewBtnUi() {
+      const alreadyPreviewed = !!currentBounds && !boxTooBig && previewedKey === currentPreviewKey();
+      previewBtn.disabled = !currentBounds || boxTooBig || alreadyPreviewed;
+      previewBtn.title = alreadyPreviewed
+        ? 'Already showing the preview for this exact box and imagery source - redraw the area or change the imagery source to preview again.'
+        : '';
+    }
 
     // Mirrors the tile-count math in tiling.py's latlng_to_world_px /
     // tiles_for_bbox, so the UI can warn about an oversized box before ever
@@ -340,7 +361,8 @@
       currentBounds = e.layer.getBounds();
       boxTooBig = isBoundsTooBig(currentBounds);
       e.layer.setStyle(shapeStyleForBounds(currentBounds));
-      previewBtn.disabled = boxTooBig;
+      previewedKey = null;
+      updatePreviewBtnUi();
       updateCascadeToggleUi();
       statusEl.textContent = boxTooBig
         ? `This box needs more than ${MAX_TILES} imagery tiles - draw a smaller area.`
@@ -348,8 +370,13 @@
       previewLayer.clearLayers();
     });
 
+    // A different imagery source means the preview would show different
+    // imagery even for the same box, so it's no longer "already previewed".
+    providerSelect.addEventListener('change', updatePreviewBtnUi);
+
     previewBtn.addEventListener('click', async () => {
       if (!currentBounds) return;
+      const previewKey = currentPreviewKey();
       previewBtn.disabled = true;
       statusEl.textContent = `Fetching the real ${providerLabel()} imagery for this box...`;
 
@@ -378,10 +405,11 @@
         ]).addTo(previewLayer);
 
         statusEl.textContent = 'Preview loaded (this is exactly what the detector will analyse).';
+        previewedKey = previewKey;
       } catch (e) {
         statusEl.textContent = 'Error: ' + e.message;
       } finally {
-        previewBtn.disabled = false;
+        updatePreviewBtnUi();
       }
     });
 
