@@ -469,12 +469,20 @@ a command-line tool and a local-only browser UI.
   - **AC:** A real drag (mouse down, moved, then released) still draws
     and processes a rectangle exactly as before; the click-removal and
     drag-removal paths don't interfere with each other.
+  - **AC:** Click vs. drag is decided purely by how far the pointer moves
+    between mouse down and mouse up (a small pixel threshold), never by
+    what's underneath the pointer. In particular, starting a drag on top
+    of a shakehole's polygon still draws and processes a rectangle (not
+    an instant single-feature click-removal) - the only way to get the
+    click-removal behaviour is a genuine click (negligible movement),
+    whether that's on empty map or directly on a shakehole.
   - **AC:** The removal draw mode stays active across multiple
-    clicks/boxes - each one is processed and, for drags, a fresh
-    rectangle handler is immediately re-armed - until the user clicks the
-    control again to turn it off, so several removals can be made in a
-    row without re-clicking it each time. Clicking "Draw area" also turns
-    it off.
+    clicks/boxes - each one is processed and the tool is ready for the
+    next click or drag immediately - until the user clicks the control
+    again to turn it off, so several removals can be made in a row
+    without re-clicking it each time. Clicking "Draw area" also turns it
+    off. Pressing Escape mid-drag cancels that one in-progress box
+    without performing a removal, leaving removal mode itself active.
   - **AC:** On completing each click or rectangle, the removal request is
     sent to every currently-ticked set (not just one), and the total
     removed count across all of them is reported to the user (or a "no

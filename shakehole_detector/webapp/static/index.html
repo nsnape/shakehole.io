@@ -333,21 +333,72 @@
     // box. Stays active - re-arming a fresh rectangle handler after each
     // box - until the user clicks the button again to turn it off, so
     // several boxes can be drawn in a row without re-clicking it each time.
+    // The removal tool implements its own click-vs-drag detection (rather
+    // than leaflet-draw's L.Draw.Rectangle, used for the normal "Draw
+    // area" box) so that whether a gesture starts on top of a shakehole's
+    // polygon or on empty map makes no difference to whether it's treated
+    // as a click or a drag - only the total pointer movement between
+    // mousedown and mouseup decides that. See the scenario table in
+    // REQUIREMENTS.md R40 for the exact click/drag x on/off-feature matrix
+    // this guarantees.
     let removalModeActive = false;
-    let currentRemovalHandler = null;
     const REMOVAL_SHAPE_STYLE = { color: '#d9534f', weight: 2, fillOpacity: 0.1, dashArray: '4 3' };
     const removeFromSetBtn = document.getElementById('remove-from-set-btn');
+    const REMOVAL_DRAG_THRESHOLD_PX = 4;
+    let removalGesture = null; // { startLatLng, startX, startY, rectLayer } | null
 
-    function armRemovalRectangle() {
-      currentRemovalHandler = new L.Draw.Rectangle(map, { shapeOptions: REMOVAL_SHAPE_STYLE });
-      currentRemovalHandler.enable();
-      map.once(L.Draw.Event.DRAWSTOP, () => {
-        // Fires both when a box completes and when the user cancels it
-        // (e.g. Escape) - either way, re-arm so removal mode keeps going
-        // until setRemovalModeActive(false) is called.
-        if (removalModeActive) armRemovalRectangle();
-      });
+    function stopRemovalGesture() {
+      if (removalGesture && removalGesture.rectLayer) map.removeLayer(removalGesture.rectLayer);
+      removalGesture = null;
+      document.removeEventListener('mousemove', onRemovalGestureMove, true);
+      document.removeEventListener('mouseup', onRemovalGestureEnd, true);
+      document.removeEventListener('keydown', onRemovalGestureKeydown, true);
     }
+
+    function onRemovalGestureMove(e) {
+      if (!removalGesture) return;
+      const point = map.mouseEventToContainerPoint(e);
+      const latlng = map.containerPointToLatLng(point);
+      const moved = Math.hypot(e.clientX - removalGesture.startX, e.clientY - removalGesture.startY);
+      if (moved <= REMOVAL_DRAG_THRESHOLD_PX) return;
+      // Movement has exceeded the click/drag threshold - this is now a
+      // drag, regardless of what the gesture started on top of. Show (or
+      // keep updating) the in-progress removal box.
+      const bounds = L.latLngBounds(removalGesture.startLatLng, latlng);
+      if (removalGesture.rectLayer) {
+        removalGesture.rectLayer.setBounds(bounds);
+      } else {
+        removalGesture.rectLayer = L.rectangle(bounds, REMOVAL_SHAPE_STYLE).addTo(map);
+      }
+    }
+
+    function onRemovalGestureEnd(e) {
+      if (!removalGesture || e.button !== 0) return;
+      const { startLatLng, rectLayer } = removalGesture;
+      stopRemovalGesture();
+      // No drag happened (rectLayer only exists once the threshold was
+      // exceeded) - treat this as a click-to-remove at the start point.
+      const bounds = rectLayer ? rectLayer.getBounds() : L.latLngBounds(startLatLng, startLatLng);
+      handleRemovalBox(bounds);
+    }
+
+    function onRemovalGestureKeydown(e) {
+      if (e.key === 'Escape') stopRemovalGesture();
+    }
+
+    mapContainerEl.addEventListener('mousedown', (e) => {
+      if (!removalModeActive || e.button !== 0) return;
+      const latlng = map.containerPointToLatLng(map.mouseEventToContainerPoint(e));
+      removalGesture = { startLatLng: latlng, startX: e.clientX, startY: e.clientY, rectLayer: null };
+      document.addEventListener('mousemove', onRemovalGestureMove, true);
+      document.addEventListener('mouseup', onRemovalGestureEnd, true);
+      document.addEventListener('keydown', onRemovalGestureKeydown, true);
+    });
+
+    // Safety net: if the button is released outside the window/document
+    // (so our own 'mouseup' listener never fires), cancel the gesture
+    // outright on blur rather than guessing at a final box.
+    window.addEventListener('blur', stopRemovalGesture);
 
     function setRemovalModeActive(active) {
       removalModeActive = active;
@@ -355,41 +406,10 @@
       removeFromSetBtn.textContent = active
         ? 'Removing: click or draw box(es)\u2026 click here to stop'
         : 'Remove shakeholes\u2026';
-      if (active) {
-        armRemovalRectangle();
-      } else if (currentRemovalHandler) {
-        currentRemovalHandler.disable();
-        currentRemovalHandler = null;
-      }
+      if (!active) stopRemovalGesture();
     }
 
     removeFromSetBtn.addEventListener('click', () => setRemovalModeActive(!removalModeActive));
-
-    // Click-to-remove: a plain click (no/negligible drag) in removal mode
-    // removes every shakehole whose box contains the clicked point - no
-    // need to drag out a rectangle just to remove a single feature (or
-    // several overlapping ones at that point, all at once). Tracked via
-    // plain mousedown/mouseup rather than Leaflet's 'click' event so it
-    // still works even though left-click is also armed for rectangle
-    // drawing: with zero/negligible movement, leaflet-draw's own rectangle
-    // handler never creates a shape (see L.Draw.SimpleShape), so there's no
-    // conflict between the two - a real drag still only does a box removal.
-    const REMOVAL_CLICK_MOVE_THRESHOLD_PX = 4;
-    let removalClickStart = null;
-
-    mapContainerEl.addEventListener('mousedown', (e) => {
-      if (!removalModeActive || e.button !== 0) return;
-      removalClickStart = { x: e.clientX, y: e.clientY };
-    });
-
-    mapContainerEl.addEventListener('mouseup', (e) => {
-      if (!removalModeActive || e.button !== 0 || !removalClickStart) return;
-      const { x, y } = removalClickStart;
-      removalClickStart = null;
-      if (Math.hypot(e.clientX - x, e.clientY - y) > REMOVAL_CLICK_MOVE_THRESHOLD_PX) return;
-      const latlng = map.containerPointToLatLng(map.mouseEventToContainerPoint(e));
-      handleRemovalBox(L.latLngBounds(latlng, latlng));
-    });
 
     // Undo support for the removal tool - only the single most recent
     // deletion is kept (a new removal, or adding features to any set,
@@ -698,12 +718,6 @@
     }
 
     map.on(L.Draw.Event.CREATED, (e) => {
-      if (removalModeActive) {
-        // Mode stays active (armRemovalRectangle's DRAWSTOP listener
-        // re-arms the next box) until the button is clicked again.
-        handleRemovalBox(e.layer.getBounds());
-        return;
-      }
       drawnItems.clearLayers();
       drawnItems.addLayer(e.layer);
       currentBounds = e.layer.getBounds();
