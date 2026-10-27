@@ -7,7 +7,11 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css" />
   <style>
     html, body { height: 100%; margin: 0; font-family: sans-serif; overflow: hidden; }
-    #map { height: 100%; }
+    /* Baseline "you can drag this" hand cursor. Always overridden by
+       leaflet-draw's own inline crosshair cursor while a draw mode is
+       armed (inline style beats this class), and by the inline "grabbing"
+       cursor applied while an actual pan drag is in progress. */
+    #map { height: 100%; cursor: grab; }
     #panel {
       position: absolute; top: 10px; right: 10px; z-index: 1000;
       background: white; padding: 12px 16px; border-radius: 6px;
@@ -200,38 +204,43 @@
       );
     });
 
-    // Panning is done exclusively with the right mouse button, in every
-    // mode, so the left button is always free for drawing/clicking
+    // Panning is done exclusively with the right or middle mouse button,
+    // in every mode, so the left button is always free for drawing/clicking
     // (detect/preview box, removal box, and any future feature-click
     // interactions). Leaflet's built-in drag-to-pan only ever responds to
     // the left button, so it's disabled permanently and replaced with a
     // small custom handler below. Without this, leaflet-draw's rectangle
     // tool (which listens for a mousedown of *any* button once armed) would
-    // also treat a right-click as "start drawing a box".
+    // also treat a right/middle-click as "start drawing a box".
     map.dragging.disable();
     const mapContainerEl = map.getContainer();
     mapContainerEl.addEventListener('contextmenu', (e) => e.preventDefault());
 
-    let rightDrag = null;
-
-    function stopRightDrag() {
-      rightDrag = null;
-      document.removeEventListener('mousemove', onRightDragMove, true);
-      document.removeEventListener('mouseup', onRightDragEnd, true);
+    function isPanButton(e) {
+      return e.button === 2 || e.button === 1;
     }
 
-    function onRightDragMove(e) {
-      if (!rightDrag) return;
-      const dx = e.clientX - rightDrag.lastX;
-      const dy = e.clientY - rightDrag.lastY;
-      rightDrag.lastX = e.clientX;
-      rightDrag.lastY = e.clientY;
+    let panDrag = null;
+
+    function stopPanDrag() {
+      if (panDrag) mapContainerEl.style.cursor = panDrag.previousCursor;
+      panDrag = null;
+      document.removeEventListener('mousemove', onPanDragMove, true);
+      document.removeEventListener('mouseup', onPanDragEnd, true);
+    }
+
+    function onPanDragMove(e) {
+      if (!panDrag) return;
+      const dx = e.clientX - panDrag.lastX;
+      const dy = e.clientY - panDrag.lastY;
+      panDrag.lastX = e.clientX;
+      panDrag.lastY = e.clientY;
       if (dx || dy) map.panBy([-dx, -dy], { animate: false });
     }
 
-    function onRightDragEnd(e) {
-      if (e.button !== 2) return;
-      stopRightDrag();
+    function onPanDragEnd(e) {
+      if (!isPanButton(e)) return;
+      stopPanDrag();
     }
 
     // Capture-phase listener on `document` so this runs, and can veto the
@@ -240,17 +249,26 @@
     // added later directly on the container itself cannot reliably pre-empt
     // those, since they're all on the same target element.
     document.addEventListener('mousedown', (e) => {
-      if (e.button !== 2 || !mapContainerEl.contains(e.target)) return;
+      if (!isPanButton(e) || !mapContainerEl.contains(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
-      rightDrag = { lastX: e.clientX, lastY: e.clientY };
-      document.addEventListener('mousemove', onRightDragMove, true);
-      document.addEventListener('mouseup', onRightDragEnd, true);
+      // Inline style always wins over the baseline "grab" CSS class below
+      // and over leaflet-draw's own inline crosshair cursor while a draw
+      // mode is armed, so this correctly shows a "grabbing hand" during the
+      // drag no matter what mode is currently active. The prior inline
+      // cursor (leaflet-draw's 'crosshair' if a draw mode is armed, or ''
+      // otherwise) is restored - not just cleared - on release, so e.g.
+      // the crosshair correctly reappears after panning mid-draw.
+      panDrag = { lastX: e.clientX, lastY: e.clientY, previousCursor: mapContainerEl.style.cursor };
+      mapContainerEl.style.cursor = 'grabbing';
+      document.addEventListener('mousemove', onPanDragMove, true);
+      document.addEventListener('mouseup', onPanDragEnd, true);
     }, true);
 
     // Safety net: if the button is released outside the window/document
     // (so our own 'mouseup' listener never fires), stop the drag on blur.
-    window.addEventListener('blur', stopRightDrag);
+    window.addEventListener('blur', stopPanDrag);
+
 
     const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap contributors',

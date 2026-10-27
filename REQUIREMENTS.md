@@ -279,18 +279,24 @@ a command-line tool and a local-only browser UI.
   (in addition to/instead of relying on the default Leaflet.draw toolbar
   icon, which is easy to miss). Drawing a new rectangle replaces any
   previously drawn box.
-- **R42.** Map panning is done exclusively with the **right mouse
-  button** (click-and-drag), in every mode, leaving the left button free
-  for drawing (detect/preview/removal boxes) and any future click-based
-  interactions (e.g. feature inspection). This applies consistently
-  whether or not a box-drawing mode is currently armed.
+- **R42.** Map panning is done exclusively with the **right or middle
+  mouse button** (click-and-drag), in every mode, leaving the left button
+  free for drawing (detect/preview/removal boxes) and any future
+  click-based interactions (e.g. feature inspection). This applies
+  consistently whether or not a box-drawing mode is currently armed.
   - **AC:** Left-click-drag never pans the map.
-  - **AC:** Right-click-drag pans the map even while a rectangle draw
-    handler (normal "Draw area" or removal mode, R40) is armed, and does
-    **not** start/extend a box or otherwise cancel the armed draw mode —
-    only a left-click-drag does that.
+  - **AC:** Right-click-drag and middle-click-drag both pan the map even
+    while a rectangle draw handler (normal "Draw area" or removal mode,
+    R40) is armed, and do **not** start/extend a box or otherwise cancel
+    the armed draw mode — only a left-click-drag does that.
   - **AC:** The browser's native right-click context menu is suppressed
     over the map so it doesn't interfere with the drag gesture.
+  - **AC:** The cursor is a "grab" hand over the map by default, and a
+    "grabbing" hand while a pan drag is in progress; while a draw mode is
+    armed the cursor instead shows a crosshair (as leaflet-draw already
+    provides) except during an active pan drag, after which it correctly
+    reverts to whichever cursor applies (grab, or draw's crosshair if
+    still armed).
 - **R21.** While a rectangle is actively being dragged (before the mouse is
   released), it must be **live-restyled red** if its current size would
   exceed the current provider's tile-count safety limit, and restyled back
