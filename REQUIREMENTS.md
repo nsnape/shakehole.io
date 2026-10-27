@@ -453,26 +453,40 @@ a command-line tool and a local-only browser UI.
     set is ticked.
 - **R40.** When one or more sets are ticked, a **"Remove shakeholes…"**
   control becomes available (alongside the download controls of R36) that
-  lets the user draw a rectangle to delete matching shakeholes from the
-  displayed set(s) via `POST /api/sets/{id}/remove-by-bbox` (R39).
+  lets the user delete matching shakeholes from the displayed set(s), via
+  either a single click or a dragged rectangle, both calling `POST
+  /api/sets/{id}/remove-by-bbox` (R39) - a click is simply sent as a
+  zero-size box at the clicked point, so it naturally removes every
+  feature whose box contains that point (e.g. all of them, if several
+  overlap there), reusing the exact same backend logic as a drag.
   - **AC:** Clicking the control arms a distinctly-styled (red) rectangle
     draw mode, separate from the normal detect/preview "Draw area" box.
-  - **AC:** The removal draw mode stays active across multiple boxes -
-    each completed box is processed and a fresh rectangle handler is
-    immediately re-armed - until the user clicks the control again to
-    turn it off, so several boxes can be drawn in a row without
-    re-clicking it each time. Clicking "Draw area" also turns it off.
-  - **AC:** On completing each rectangle, the removal request is sent to
-    every currently-ticked set (not just one), and the total removed count
-    across all of them is reported to the user (or a "no shakeholes
-    intersected" message if zero were removed).
+  - **AC:** A plain click (mouse down and up with negligible movement) on
+    the map removes every shakehole in the ticked set(s) whose box
+    contains the clicked point - including all of them at once if
+    multiple overlap at that point - without needing to drag out a box
+    for a single feature.
+  - **AC:** A real drag (mouse down, moved, then released) still draws
+    and processes a rectangle exactly as before; the click-removal and
+    drag-removal paths don't interfere with each other.
+  - **AC:** The removal draw mode stays active across multiple
+    clicks/boxes - each one is processed and, for drags, a fresh
+    rectangle handler is immediately re-armed - until the user clicks the
+    control again to turn it off, so several removals can be made in a
+    row without re-clicking it each time. Clicking "Draw area" also turns
+    it off.
+  - **AC:** On completing each click or rectangle, the removal request is
+    sent to every currently-ticked set (not just one), and the total
+    removed count across all of them is reported to the user (or a "no
+    shakeholes intersected" message if zero were removed).
   - **AC:** Ticked sets' map layers and displayed counts refresh
     immediately to reflect the removal, without requiring the user to
     untick/retick.
   - **AC:** The control is hidden/unavailable whenever zero sets are
     ticked, matching R36.
-  - **AC:** An **"Undo last removal"** control appears after a removal box
-    actually deletes at least one feature, and restores exactly those
+  - **AC:** An **"Undo last removal"** control appears after a click or
+    removal box actually deletes at least one feature, and restores
+    exactly those
     features (re-added per-set via `POST /api/sets/{id}/features`, so
     the normal dedup rule applies). Only the single most recent removal
     is kept - a later removal replaces it, and adding any features to a
