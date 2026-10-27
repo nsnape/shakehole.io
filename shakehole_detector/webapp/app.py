@@ -237,9 +237,12 @@ def add_features(set_id: str, request: AddFeaturesRequest) -> dict:
 @app.post("/api/sets/{set_id}/remove-by-bbox")
 def remove_by_bbox(set_id: str, request: RemoveByBboxRequest) -> dict:
     try:
-        saved_set, removed = sets_store.remove_features_in_bbox(
+        saved_set, removed_features = sets_store.remove_features_in_bbox(
             set_id, request.min_lat, request.min_lng, request.max_lat, request.max_lng
         )
     except sets_store.SetNotFoundError as e:
         raise HTTPException(404, str(e)) from e
-    return {**saved_set.summary(), "removed": removed}
+    # `removed_features` lets the caller offer an "undo" by re-adding them
+    # (e.g. via POST /api/sets/{id}/features) without the backend needing to
+    # keep its own undo history.
+    return {**saved_set.summary(), "removed": len(removed_features), "removed_features": removed_features}

@@ -253,21 +253,22 @@ def _bbox_intersects(a: tuple[float, float, float, float], b: tuple[float, float
 
 def remove_features_in_bbox(
     set_id: str, min_lat: float, min_lng: float, max_lat: float, max_lng: float
-) -> tuple[SavedSet, int]:
+) -> tuple[SavedSet, list[dict]]:
     """Removes (and permanently discards) every feature in the set whose
     bounding box intersects the given query box - e.g. for a user drawing a
     box over false positives they want to delete. Returns the updated set
-    and how many features were removed.
+    and the list of features that were removed (so a caller can undo by
+    re-adding them via ``add_features``).
 
     A feature with no usable polygon geometry is always kept (never matches
     a query box), rather than being treated as an unconditional match."""
     saved_set = _load(set_id)
     query_bbox = (min_lat, min_lng, max_lat, max_lng)
-    kept, removed = [], 0
+    kept, removed = [], []
     for feature in saved_set.features:
         bbox = _feature_bbox(feature)
         if bbox is not None and _bbox_intersects(bbox, query_bbox):
-            removed += 1
+            removed.append(feature)
             continue
         kept.append(feature)
     if removed:

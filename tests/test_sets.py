@@ -143,7 +143,8 @@ def test_remove_features_in_bbox_removes_only_intersecting_features():
 
     # A query box tightly around the first feature only.
     saved, removed = sets_store.remove_features_in_bbox(created.id, 54.0995, -2.1005, 54.1005, -2.0995)
-    assert removed == 1
+    assert len(removed) == 1
+    assert removed[0]["properties"]["center"] == [-2.1, 54.1]
     assert len(saved.features) == 1
     assert saved.features[0]["properties"]["center"] == [-2.5, 54.5]
 
@@ -157,10 +158,24 @@ def test_remove_features_in_bbox_keeps_features_outside_box():
     sets_store.add_features(created.id, [_feature(lat=54.1, lng=-2.1)])
 
     saved, removed = sets_store.remove_features_in_bbox(created.id, 10.0, 10.0, 11.0, 11.0)
-    assert removed == 0
+    assert removed == []
     assert len(saved.features) == 1
 
 
 def test_remove_features_in_bbox_unknown_set_raises_not_found():
     with pytest.raises(sets_store.SetNotFoundError):
         sets_store.remove_features_in_bbox("does-not-exist", 0, 0, 1, 1)
+
+
+def test_removed_features_can_be_restored_via_add_features_for_undo():
+    created = sets_store.create_set("Set")
+    sets_store.add_features(created.id, [_feature(lat=54.1, lng=-2.1), _feature(lat=54.5, lng=-2.5)])
+
+    saved, removed = sets_store.remove_features_in_bbox(created.id, 54.0995, -2.1005, 54.1005, -2.0995)
+    assert len(saved.features) == 1
+
+    restored, added, skipped = sets_store.add_features(created.id, removed)
+    assert added == 1 and skipped == 0
+    assert len(restored.features) == 2
+    centers = {tuple(f["properties"]["center"]) for f in restored.features}
+    assert centers == {(-2.1, 54.1), (-2.5, 54.5)}

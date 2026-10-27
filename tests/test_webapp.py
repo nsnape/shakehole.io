@@ -344,10 +344,18 @@ def test_remove_by_bbox_removes_intersecting_features_only():
     body = response.json()
     assert body["removed"] == 1
     assert body["count"] == 1
+    assert len(body["removed_features"]) == 1
+    assert body["removed_features"][0]["properties"]["center"] == [-2.1, 54.1]
 
     remaining = client.get(f"/api/sets/{created['id']}").json()
     assert len(remaining["features"]) == 1
     assert remaining["features"][0]["properties"]["center"] == [-2.5, 54.5]
+
+    # The removed features can be restored by re-adding them (undo).
+    undo = client.post(
+        f"/api/sets/{created['id']}/features", json={"features": body["removed_features"]}
+    ).json()
+    assert undo["added"] == 1 and undo["count"] == 2
 
 
 def test_remove_by_bbox_unknown_set_returns_404():
