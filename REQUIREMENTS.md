@@ -494,13 +494,16 @@ a command-line tool and a local-only browser UI.
     ticked, matching R36.
   - **AC:** An **"Undo last removal"** control appears after a click or
     removal box actually deletes at least one feature, and restores
-    exactly those
-    features (re-added per-set via `POST /api/sets/{id}/features`, so
-    the normal dedup rule applies). Only the single most recent removal
-    is kept - a later removal replaces it, and adding any features to a
-    set (e.g. via R38's "Add to set…") drops it entirely, since restoring
-    stale removed features alongside newly-added ones could silently
-    resurrect duplicates.
+    exactly those features (re-added per-set via `POST
+    /api/sets/{id}/features`, so the normal dedup rule applies). Up to
+    the last **20** removals are kept as an undo stack (most recent
+    first) - each click of the control pops and restores one entry, so
+    several removals in a row can each be undone individually; beyond 20,
+    the oldest entry is dropped. The control's label shows a count (e.g.
+    "Undo last removal (3)") whenever more than one entry is pending.
+    Adding features to a set (e.g. via R38's "Add to set…") does **not**
+    clear this stack, since restoring an older entry is always
+    dedup-safe regardless of what else has since been added.
 
 ## 8. Non-functional requirements
 

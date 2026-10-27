@@ -411,21 +411,27 @@
 
     removeFromSetBtn.addEventListener('click', () => setRemovalModeActive(!removalModeActive));
 
-    // Undo support for the removal tool - only the single most recent
-    // deletion is kept (a new removal, or adding features to any set,
-    // replaces/drops it), restored by re-adding the removed features via
-    // the same add-features endpoint used elsewhere (dedup-safe).
-    let lastRemoval = null; // { [setId]: removedFeatures[] } | null
+    // Undo support for the removal tool - a stack of past removals is
+    // kept (most recent on top), each one restored by re-adding its
+    // removed features via the same add-features endpoint used
+    // elsewhere (dedup-safe, so restoring an older entry after other
+    // features have since been added can never resurrect a hard
+    // duplicate). REMOVAL_UNDO_STACK_DEPTH caps memory/clutter - deep
+    // enough to cover an extended false-positive cleanup session without
+    // being unbounded; the oldest entry is dropped once exceeded.
+    const REMOVAL_UNDO_STACK_DEPTH = 20;
+    let removalHistory = []; // [{ [setId]: removedFeatures[] }], most recent last
     const undoRemoveBtn = document.getElementById('undo-remove-btn');
 
     function updateUndoRemovalBtnVisibility() {
-      undoRemoveBtn.style.display = lastRemoval ? '' : 'none';
+      const count = removalHistory.length;
+      undoRemoveBtn.style.display = count ? '' : 'none';
+      undoRemoveBtn.textContent = count > 1 ? `Undo last removal (${count})` : 'Undo last removal';
     }
 
     undoRemoveBtn.addEventListener('click', async () => {
-      if (!lastRemoval) return;
-      const toRestore = lastRemoval;
-      lastRemoval = null;
+      if (!removalHistory.length) return;
+      const toRestore = removalHistory.pop();
       updateUndoRemovalBtnVisibility();
       let totalRestored = 0;
       for (const [id, features] of Object.entries(toRestore)) {
@@ -761,11 +767,12 @@
         ? `Removed ${totalRemoved} shakehole(s) from the displayed set(s).`
         : 'No shakeholes in the displayed set(s) intersected that area.';
       if (totalRemoved) {
-        // Only the most recent deletion is kept for undo (overwrites any
-        // earlier one), and is dropped entirely as soon as new features
-        // are added to a set, since restoring stale removed features
-        // alongside newly-added ones could silently resurrect duplicates.
-        lastRemoval = removedBySetId;
+        // Push this removal onto the undo stack (dropping the oldest
+        // entry if we're over the depth cap) - restoring an entry later
+        // is always dedup-safe even if other features were added to the
+        // set(s) in between, so there's no need to clear earlier entries.
+        removalHistory.push(removedBySetId);
+        if (removalHistory.length > REMOVAL_UNDO_STACK_DEPTH) removalHistory.shift();
         updateUndoRemovalBtnVisibility();
         await loadSets();
       }
@@ -1106,10 +1113,6 @@
         if (!response.ok) throw new Error(await errorMessage(response));
         const body = await response.json();
         setsStatusEl.textContent = `Added ${body.added} to "${body.name}", skipped ${body.skipped} duplicate(s).`;
-        // New features landed in a set, so any still-pending "undo last
-        // removal" buffer could resurrect duplicates alongside them - drop it.
-        lastRemoval = null;
-        updateUndoRemovalBtnVisibility();
         // These shakeholes are now saved, so stop showing them as "new
         // detections" on the map - if their set is ticked for display they
         // reappear (in the saved-set colour) via syncTickedLayers below;
