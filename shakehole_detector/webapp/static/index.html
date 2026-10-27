@@ -200,6 +200,58 @@
       );
     });
 
+    // Panning is done exclusively with the right mouse button, in every
+    // mode, so the left button is always free for drawing/clicking
+    // (detect/preview box, removal box, and any future feature-click
+    // interactions). Leaflet's built-in drag-to-pan only ever responds to
+    // the left button, so it's disabled permanently and replaced with a
+    // small custom handler below. Without this, leaflet-draw's rectangle
+    // tool (which listens for a mousedown of *any* button once armed) would
+    // also treat a right-click as "start drawing a box".
+    map.dragging.disable();
+    const mapContainerEl = map.getContainer();
+    mapContainerEl.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    let rightDrag = null;
+
+    function stopRightDrag() {
+      rightDrag = null;
+      document.removeEventListener('mousemove', onRightDragMove, true);
+      document.removeEventListener('mouseup', onRightDragEnd, true);
+    }
+
+    function onRightDragMove(e) {
+      if (!rightDrag) return;
+      const dx = e.clientX - rightDrag.lastX;
+      const dy = e.clientY - rightDrag.lastY;
+      rightDrag.lastX = e.clientX;
+      rightDrag.lastY = e.clientY;
+      if (dx || dy) map.panBy([-dx, -dy], { animate: false });
+    }
+
+    function onRightDragEnd(e) {
+      if (e.button !== 2) return;
+      stopRightDrag();
+    }
+
+    // Capture-phase listener on `document` so this runs, and can veto the
+    // event via stopPropagation, before it ever reaches the map container's
+    // own mousedown listeners (Leaflet's and leaflet-draw's) - a listener
+    // added later directly on the container itself cannot reliably pre-empt
+    // those, since they're all on the same target element.
+    document.addEventListener('mousedown', (e) => {
+      if (e.button !== 2 || !mapContainerEl.contains(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      rightDrag = { lastX: e.clientX, lastY: e.clientY };
+      document.addEventListener('mousemove', onRightDragMove, true);
+      document.addEventListener('mouseup', onRightDragEnd, true);
+    }, true);
+
+    // Safety net: if the button is released outside the window/document
+    // (so our own 'mouseup' listener never fires), stop the drag on blur.
+    window.addEventListener('blur', stopRightDrag);
+
     const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap contributors',
       maxZoom: 19,
