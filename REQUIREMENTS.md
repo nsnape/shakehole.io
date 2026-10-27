@@ -222,9 +222,15 @@ a command-line tool and a local-only browser UI.
 - **R32.** `POST /api/sets/{id}/features` adds a batch of GeoJSON features
   (as produced by `/api/detect`) to a set, **de-duplicating** against both
   the set's existing features and other features in the same batch.
-  - **AC:** Two features are considered duplicates if they share the same
-    `label` **and** their centres are within ~0.5m (haversine distance)
-    **and** their `diameter_m` values differ by ~0.5m or less.
+  - **AC:** Two features are considered duplicates if **either**: (a) one
+    feature's box lies entirely inside (or exactly matches) the other's —
+    regardless of label or diameter, since this is almost always the same
+    real-world shakehole re-detected at a different estimated size (e.g.
+    after changing detector settings) — in which case the one already
+    present (the "original") is kept, whichever is bigger or smaller; or
+    (b) they share the same `label` **and** their centres are within ~0.5m
+    (haversine distance) **and** their `diameter_m` values differ by
+    ~0.5m or less.
   - **AC:** The response reports `added` and `skipped` counts, plus the
     set's updated `count`, so the UI can tell the user how many were new.
 - **R33.** `GET /api/sets/export?ids=<id1,id2,...>&format=geojson|kmz`

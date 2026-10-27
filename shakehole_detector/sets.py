@@ -39,6 +39,12 @@ DEFAULT_SETS_DIR = Path.home() / ".shakehole_detector" / "sets"
 _DEDUPE_DISTANCE_M = 0.5
 _DEDUPE_DIAMETER_TOLERANCE_M = 0.5
 
+# A tiny slack (in degrees) applied when checking whether one feature's box
+# is entirely inside another's, so two boxes that are geometrically
+# identical (or differ only by floating-point noise) still count as one
+# containing the other, rather than neither containing the other.
+_CONTAINMENT_EPSILON_DEG = 1e-9
+
 
 def _sets_dir() -> Path:
     """Re-reads the configured directory on every call (rather than caching
@@ -192,7 +198,44 @@ def _haversine_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     return 2 * r * math.asin(min(1.0, math.sqrt(a)))
 
 
+def _feature_bbox(feature: dict) -> tuple[float, float, float, float] | None:
+    """Returns (min_lat, min_lng, max_lat, max_lng) for a feature's polygon
+    ring, or None if it has no usable polygon geometry."""
+    geometry = feature.get("geometry", {})
+    coords = geometry.get("coordinates")
+    if geometry.get("type") != "Polygon" or not coords or not coords[0]:
+        return None
+    ring = coords[0]
+    lngs = [point[0] for point in ring]
+    lats = [point[1] for point in ring]
+    return min(lats), min(lngs), max(lats), max(lngs)
+
+
+def _bbox_contains(outer: tuple[float, float, float, float], inner: tuple[float, float, float, float]) -> bool:
+    """Whether the `inner` box lies entirely within (or exactly matches)
+    the `outer` box, allowing a tiny epsilon for floating-point noise."""
+    o_min_lat, o_min_lng, o_max_lat, o_max_lng = outer
+    i_min_lat, i_min_lng, i_max_lat, i_max_lng = inner
+    eps = _CONTAINMENT_EPSILON_DEG
+    return (
+        o_min_lat - eps <= i_min_lat
+        and i_max_lat <= o_max_lat + eps
+        and o_min_lng - eps <= i_min_lng
+        and i_max_lng <= o_max_lng + eps
+    )
+
+
 def _is_duplicate(existing: dict, candidate: dict) -> bool:
+    # Regardless of label or diameter, if one feature's box is entirely
+    # inside the other's, they're almost certainly the same real-world
+    # shakehole re-detected with a slightly different estimated size (e.g.
+    # after changing detector settings) - keep whichever is already in the
+    # set (the "original") and drop the new one, rather than keeping both.
+    existing_bbox, candidate_bbox = _feature_bbox(existing), _feature_bbox(candidate)
+    if existing_bbox is not None and candidate_bbox is not None:
+        if _bbox_contains(existing_bbox, candidate_bbox) or _bbox_contains(candidate_bbox, existing_bbox):
+            return True
+
     existing_props, candidate_props = existing.get("properties", {}), candidate.get("properties", {})
     if existing_props.get("label") != candidate_props.get("label"):
         return False
@@ -210,8 +253,10 @@ def _is_duplicate(existing: dict, candidate: dict) -> bool:
 
 def merge_features(existing: list[dict], incoming: list[dict]) -> tuple[list[dict], int, int]:
     """Returns (merged_features, added_count, skipped_count), skipping any
-    incoming feature that's an exact-enough duplicate (see `_is_duplicate`)
-    of one already in `existing` or already added from `incoming` itself."""
+    incoming feature whose box is entirely inside (or exactly matches) one
+    already kept, or that's otherwise a near-identical re-detection (see
+    `_is_duplicate`), of one already in `existing` or already added from
+    `incoming` itself."""
     merged = list(existing)
     added = skipped = 0
     for candidate in incoming:
@@ -230,19 +275,6 @@ def add_features(set_id: str, features: list[dict]) -> tuple[SavedSet, int, int]
     saved_set.updated_at = _now()
     _save(saved_set)
     return saved_set, added, skipped
-
-
-def _feature_bbox(feature: dict) -> tuple[float, float, float, float] | None:
-    """Returns (min_lat, min_lng, max_lat, max_lng) for a feature's polygon
-    ring, or None if it has no usable polygon geometry."""
-    geometry = feature.get("geometry", {})
-    coords = geometry.get("coordinates")
-    if geometry.get("type") != "Polygon" or not coords or not coords[0]:
-        return None
-    ring = coords[0]
-    lngs = [point[0] for point in ring]
-    lats = [point[1] for point in ring]
-    return min(lats), min(lngs), max(lats), max(lngs)
 
 
 def _bbox_intersects(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> bool:
