@@ -84,9 +84,29 @@
     .modal-box input[type="text"] { width: 100%; box-sizing: border-box; padding: 6px; margin-bottom: 8px; }
     .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
     .modal-actions button { padding: 6px 12px; cursor: pointer; }
+
+    /* Shown whenever a request to our own backend fails at the network
+       level (connection refused/reset - i.e. the server process isn't
+       running or isn't reachable), as opposed to a normal HTTP error
+       response, which the server being up and reachable can still return.
+       Deliberately unmissable: the map's tiles come straight from
+       OpenStreetMap/Esri regardless of our backend's state, so without
+       this the app can otherwise look fully functional while every
+       detect/preview/saved-set action silently fails. */
+    #connection-banner {
+      display: none;
+      position: fixed; top: 0; left: 0; right: 0; z-index: 3000;
+      background: #a33; color: #fff; text-align: center;
+      padding: 8px 12px; font-size: 0.9em; font-weight: bold;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.4);
+    }
   </style>
 </head>
 <body>
+  <div id="connection-banner">
+    &#9888; Can't reach the backend server - is it still running? Detection, preview, and
+    saved sets won't work until it's back. Retrying&hellip;
+  </div>
   <div id="map"></div>
   <div id="sets-panel">
     <strong>Saved sets</strong>
@@ -179,6 +199,58 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
   <script>
+    // Makes it explicit, rather than a silent/generic failure the first
+    // time the user tries to preview/detect/manage a set, whenever the
+    // backend itself can't be reached (process not running, crashed,
+    // network dropped, etc.) - as distinct from the backend being up but
+    // returning a normal HTTP error, which every individual call site
+    // already handles on its own. Wrapping fetch() once here covers every
+    // API call in the app, including ones added later.
+    (() => {
+      const nativeFetch = window.fetch.bind(window);
+      const banner = document.getElementById('connection-banner');
+      let healthCheckTimer = null;
+
+      function hideBanner() {
+        banner.style.display = 'none';
+        if (healthCheckTimer) {
+          clearInterval(healthCheckTimer);
+          healthCheckTimer = null;
+        }
+      }
+
+      function showBanner() {
+        banner.style.display = 'block';
+        if (healthCheckTimer) return;
+        // Use nativeFetch (not the wrapped one below) for the retry ping,
+        // so a failed ping doesn't recursively re-trigger this same logic -
+        // it just leaves the banner showing until a ping succeeds.
+        healthCheckTimer = setInterval(async () => {
+          try {
+            await nativeFetch('/api/sets', { cache: 'no-store' });
+            hideBanner();
+            // The backend may have restarted with a clean/different state
+            // (or missed updates) while unreachable - refresh from it now
+            // that it's back, same as a page reload would.
+            if (typeof loadSets === 'function') loadSets().catch(() => {});
+          } catch (e) {
+            // Still down - keep waiting and retrying.
+          }
+        }, 3000);
+      }
+
+      window.fetch = async (...args) => {
+        try {
+          const response = await nativeFetch(...args);
+          hideBanner(); // A response (even an HTTP error one) means the server is reachable.
+          return response;
+        } catch (e) {
+          showBanner();
+          throw e;
+        }
+      };
+    })();
+
     const DEFAULT_VIEW = { lat: 54.196, lng: -2.112, zoom: 15 }; // Pennines, matches original project's test area
     const VIEW_STORAGE_KEY = 'shakehole-map-view';
 
@@ -1225,7 +1297,10 @@
       if (lastDetectedFeatures.length) showAddToSetModal(lastDetectedFeatures);
     });
 
-    loadSets();
+    loadSets().catch(() => {
+      // Nothing more to do here - the wrapped fetch() above has already
+      // shown the "can't reach the backend" banner for this failure.
+    });
   </script>
 </body>
 </html>
