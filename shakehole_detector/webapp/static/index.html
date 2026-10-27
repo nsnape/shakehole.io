@@ -113,8 +113,14 @@
     <button id="detect-btn" disabled>Detect shakeholes</button>
     <button id="add-to-set-btn" style="display:none;">Add to set&hellip;</button>
     <p style="font-size:0.8em; margin: 8px 0 0;">
-      <span style="color:magenta;">&#9632;</span> large shakehole &nbsp;
-      <span style="color:cyan;">&#9632;</span> small shakehole
+      <strong>New detections:</strong><br>
+      <span style="color:magenta;">&#9632;</span> large &nbsp;
+      <span style="color:cyan;">&#9632;</span> small
+    </p>
+    <p style="font-size:0.8em; margin: 4px 0 0;">
+      <strong>Saved in a set:</strong><br>
+      <span style="color:blue;">&#9632;</span> large &nbsp;
+      <span style="color:green;">&#9632;</span> small
     </p>
     <div id="status"></div>
 
@@ -784,12 +790,15 @@
       modalRoot.innerHTML = '';
     }
 
+    // Saved-set features use a different colour scheme to the live
+    // "new detections" results layer (magenta/cyan), so it's always clear
+    // at a glance whether a shakehole on the map is already saved or is
+    // just a pending result from the current detection run.
     function setLayerStyle(feature) {
       return {
-        color: feature.properties.label === 'large' ? 'magenta' : 'cyan',
+        color: feature.properties.label === 'large' ? 'blue' : 'green',
         weight: 2,
         fillOpacity: 0.1,
-        dashArray: '4 3',
       };
     }
 
@@ -989,6 +998,13 @@
         // removal" buffer could resurrect duplicates alongside them - drop it.
         lastRemoval = null;
         updateUndoRemovalBtnVisibility();
+        // These shakeholes are now saved, so stop showing them as "new
+        // detections" on the map - if their set is ticked for display they
+        // reappear (in the saved-set colour) via syncTickedLayers below;
+        // otherwise they simply disappear until that set is ticked.
+        resultsLayer.clearLayers();
+        lastDetectedFeatures = [];
+        addToSetBtn.style.display = 'none';
         await loadSets();
       } catch (e) {
         setsStatusEl.textContent = 'Error: ' + e.message;

@@ -322,9 +322,10 @@ a command-line tool and a local-only browser UI.
   (non-oversized) box is drawn, at least one cascade is enabled, and all
   visible detection-setting inputs are valid, must call `/api/detect` with
   the current box, imagery source, and cascade settings, and render
-  returned detections on the map (magenta polygons for "large", cyan for
-  "small"; clicking a polygon's popup shows its label and estimated
-  diameter).
+  returned detections on the map as a "new detections" layer, visually
+  distinct from saved-set features (R35/R41): magenta polygons for
+  "large", cyan for "small"; clicking a polygon's popup shows its label
+  and estimated diameter.
   - **AC:** Both cascade checkboxes unchecked disables the button with an
     explanatory tooltip (mirrors backend rejection, R15).
   - **AC:** Any invalid detection-setting input (see R28) disables the
@@ -379,9 +380,10 @@ a command-line tool and a local-only browser UI.
   (R31) as a row with: a tick-box, the set's name and feature count, a
   rename control, and a delete control.
   - **AC:** Ticking a set's box fetches and displays all of its features
-    on the map as a distinct, dashed-outline layer (visually
-    distinguishable from live preview/detect results), coloured by label
-    the same way as detect results (magenta=large, cyan=small).
+    on the map as a distinct layer, coloured differently from the live
+    "new detections" layer so saved shakeholes are always visually
+    distinguishable at a glance from pending/unsaved ones (R41):
+    blue=large, green=small (vs. magenta/cyan for new detections, R26).
   - **AC:** Multiple sets may be ticked simultaneously; each contributes
     its own map layer, and unticking one removes only that set's layer.
   - **AC:** Ticked sets' layers persist across drawing a new box and
@@ -411,6 +413,18 @@ a command-line tool and a local-only browser UI.
     (R32), and the resulting added/skipped counts are shown to the user.
   - **AC:** The button is hidden again as soon as a new detect run starts,
     and re-shown only once that run completes with ≥1 result.
+- **R41.** Once shakeholes from a detect run are added to a set (R38),
+  they are no longer shown on the "new detections" layer — they are now
+  saved, so showing them as still-pending would be misleading.
+  - **AC:** Immediately after a successful "Add to set…", the current
+    detect run's results are cleared from the map and the "Add to
+    set…" button is hidden again.
+  - **AC:** If the target set is ticked for display, the just-added
+    features reappear immediately in the saved-set colour scheme (R35)
+    instead, via the existing ticked-set refresh (R35's "ticked sets'
+    layers persist" behaviour reruns on every add). If the target set is
+    not ticked, the features simply disappear from the map until that
+    set is ticked.
 - **R40.** When one or more sets are ticked, a **"Remove shakeholes…"**
   control becomes available (alongside the download controls of R36) that
   lets the user draw a rectangle to delete matching shakeholes from the
