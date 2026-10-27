@@ -15,6 +15,13 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+# Haar cascade detection gains nothing from OpenCL here, and leaving it
+# enabled can trigger a harmless-but-noisy OpenCV/OpenCL teardown crash
+# ("CL_INVALID_OPERATION ... clReleaseDevice") on interpreter exit (e.g.
+# Ctrl+C) on some Windows/driver combinations. Disabling it avoids an
+# OpenCL context ever being created, so there's nothing to tear down.
+cv2.ocl.setUseOpenCL(False)
+
 _CASCADES_PACKAGE = "shakehole_detector.cascades"
 
 _CASCADE_FILES = {

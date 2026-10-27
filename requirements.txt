@@ -44,6 +44,8 @@ pydantic-core==2.50.1
     # via pydantic
 pygments==2.21.0
     # via rich
+python-multipart==0.0.32
+    # via -r requirements.in
 requests==2.34.2
     # via -r requirements.in
 rich==15.0.0

@@ -17,9 +17,10 @@ a command-line tool and a local-only browser UI.
 
 - **Local-only tool**, run on a user's own machine. Not designed, hardened,
   or intended to be deployed as a public/multi-user service.
-- No user accounts, authentication, or persistence beyond a local browser's
-  `localStorage` (map view, detection settings) and an in-process imagery
-  cache (cleared on restart).
+- No user accounts or authentication. Persistence is limited to a local
+  browser's `localStorage` (map view, detection settings, ticked sets), an
+  in-process imagery cache (cleared on restart), and server-side saved-sets
+  files on disk (see §6.1) — there is no database.
 - Detection accuracy is only validated against Google Static Maps imagery at
   zoom 18 (the cascades' training source). Other providers/zoom levels are
   explicitly unvalidated/experimental.
@@ -204,6 +205,67 @@ a command-line tool and a local-only browser UI.
 - **R17. `GET /`** serves the single-page web UI (`index.html`); static
   assets are served under `/static/`.
 
+### 6.1 Saved sets API (`sets.py` + `webapp/app.py`)
+
+- **R31.** Detected shakeholes may be persisted into named **sets**, stored
+  server-side as one GeoJSON-backed JSON file per set under
+  `~/.shakehole_detector/sets` (overridable via the `SHAKEHOLE_SETS_DIR`
+  environment variable).
+  - **AC:** `GET /api/sets` lists all sets (`id`, `name`, `count`,
+    `created_at`, `updated_at`), without their full feature payload.
+  - **AC:** `POST /api/sets` creates a new, empty, named set; rejects
+    (HTTP 400) an empty/whitespace-only name.
+  - **AC:** `GET /api/sets/{id}` returns a single set's full detail,
+    including its features. `PATCH /api/sets/{id}` renames it.
+    `DELETE /api/sets/{id}` removes it permanently. All three return
+    HTTP 404 for an unknown id.
+- **R32.** `POST /api/sets/{id}/features` adds a batch of GeoJSON features
+  (as produced by `/api/detect`) to a set, **de-duplicating** against both
+  the set's existing features and other features in the same batch.
+  - **AC:** Two features are considered duplicates if **either**: (a) one
+    feature's box lies entirely inside (or exactly matches) the other's —
+    regardless of label or diameter, since this is almost always the same
+    real-world shakehole re-detected at a different estimated size (e.g.
+    after changing detector settings) — in which case the one already
+    present (the "original") is kept, whichever is bigger or smaller; or
+    (b) they share the same `label` **and** their centres are within ~0.5m
+    (haversine distance) **and** their `diameter_m` values differ by
+    ~0.5m or less.
+  - **AC:** The response reports `added` and `skipped` counts, plus the
+    set's updated `count`, so the UI can tell the user how many were new.
+- **R33.** `GET /api/sets/export?ids=<id1,id2,...>&format=geojson|kmz`
+  returns a single combined, de-duplicated export (using the same dedup
+  rule as R32) across all of the given sets' features.
+  - **AC:** `format=geojson` returns a `FeatureCollection` with an
+    `application/geo+json` content type and an `attachment`
+    `Content-Disposition` (so a browser link triggers a file download).
+  - **AC:** `format=kmz` returns a zipped KML (`application/vnd.google-
+    earth.kmz`) containing one `<Placemark>` polygon per feature, with a
+    name/description built from its label and diameter.
+  - **AC:** Rejects (HTTP 400) a missing/empty `ids` list or an
+    unrecognised `format`; HTTP 404 if any given set id doesn't exist.
+- **R34.** `POST /api/sets/import` (multipart form: `name`, `file`) creates
+  a new set from an uploaded file.
+  - **AC:** Accepts this app's own export formats: GeoJSON
+    (`.geojson`/`.json`) and KML/KMZ (`.kml`/`.kmz`, including this app's
+    own `ExtendedData`/polygon convention from R33). Other extensions are
+    rejected with HTTP 400.
+  - **AC:** Imported features are parsed back into the same internal
+    feature shape used elsewhere (label, diameter_m, center, polygon ring).
+- **R39.** `POST /api/sets/{id}/remove-by-bbox` (JSON body: `min_lat`,
+  `min_lng`, `max_lat`, `max_lng`) permanently removes every feature in
+  the given set whose own bounding box intersects the query box (e.g. for
+  discarding false positives).
+  - **AC:** Uses rectangle-overlap (intersection), not just
+    centre-containment, so a feature only partially inside the query box
+    is still removed.
+  - **AC:** Returns the set's updated summary plus a `removed` count and
+    the `removed_features` themselves (so a caller can offer an undo by
+    re-adding them); HTTP 404 if the set id doesn't exist.
+  - **AC:** A feature with no usable polygon geometry is never removed.
+  - **AC:** If nothing matches, the set is left unmodified (its
+    `updated_at` is not bumped).
+
 ## 7. Web UI — browser behaviour (`webapp/static/index.html`)
 
 ### 7.1 Map & drawing
@@ -223,6 +285,24 @@ a command-line tool and a local-only browser UI.
   (in addition to/instead of relying on the default Leaflet.draw toolbar
   icon, which is easy to miss). Drawing a new rectangle replaces any
   previously drawn box.
+- **R42.** Map panning is done exclusively with the **right or middle
+  mouse button** (click-and-drag), in every mode, leaving the left button
+  free for drawing (detect/preview/removal boxes) and any future
+  click-based interactions (e.g. feature inspection). This applies
+  consistently whether or not a box-drawing mode is currently armed.
+  - **AC:** Left-click-drag never pans the map.
+  - **AC:** Right-click-drag and middle-click-drag both pan the map even
+    while a rectangle draw handler (normal "Draw area" or removal mode,
+    R40) is armed, and do **not** start/extend a box or otherwise cancel
+    the armed draw mode — only a left-click-drag does that.
+  - **AC:** The browser's native right-click context menu is suppressed
+    over the map so it doesn't interfere with the drag gesture.
+  - **AC:** The cursor is a "grab" hand over the map by default, and a
+    "grabbing" hand while a pan drag is in progress; while a draw mode is
+    armed the cursor instead shows a crosshair (as leaflet-draw already
+    provides) except during an active pan drag, after which it correctly
+    reverts to whichever cursor applies (grab, or draw's crosshair if
+    still armed).
 - **R21.** While a rectangle is actively being dragged (before the mouse is
   released), it must be **live-restyled red** if its current size would
   exceed the current provider's tile-count safety limit, and restyled back
@@ -266,9 +346,11 @@ a command-line tool and a local-only browser UI.
   (non-oversized) box is drawn, at least one cascade is enabled, and all
   visible detection-setting inputs are valid, must call `/api/detect` with
   the current box, imagery source, and cascade settings, and render
-  returned detections on the map (magenta polygons for "large", cyan for
-  "small"; clicking a polygon's popup shows its label and estimated
-  diameter).
+  returned detections on the map as a "new detections" layer, visually
+  distinct from saved-set features (R35/R41): bright red polygons for
+  "large", bright yellow for "small" (chosen for visibility against
+  typically-green satellite imagery); clicking a polygon's popup shows
+  its label and estimated diameter.
   - **AC:** Both cascade checkboxes unchecked disables the button with an
     explanatory tooltip (mirrors backend rejection, R15).
   - **AC:** Any invalid detection-setting input (see R28) disables the
@@ -315,6 +397,120 @@ a command-line tool and a local-only browser UI.
   - **AC:** Corrupt/missing storage silently falls back to the
     hardcoded defaults (no error shown to the user), consistent with map
     view persistence (R18).
+
+### 7.6 Saved sets panel
+
+- **R35.** A **"Saved sets"** panel is displayed on the left side of the
+  map, directly below the Leaflet zoom controls, listing every saved set
+  (R31) as a row with: a tick-box, the set's name and feature count, a
+  rename control, and a delete control.
+  - **AC:** Ticking a set's box fetches and displays all of its features
+    on the map as a distinct layer, coloured differently from the live
+    "new detections" layer so saved shakeholes are always visually
+    distinguishable at a glance from pending/unsaved ones (R41):
+    magenta=large, cyan=small (vs. bright red/yellow for new detections,
+    R26).
+  - **AC:** Multiple sets may be ticked simultaneously; each contributes
+    its own map layer, and unticking one removes only that set's layer.
+  - **AC:** Ticked sets' layers persist across drawing a new box and
+    running Preview/Detect — they are not cleared by `resultsLayer`
+    updates, only by unticking.
+  - **AC:** Renaming prompts for a new name and calls `PATCH
+    /api/sets/{id}`; deleting asks for confirmation and calls `DELETE
+    /api/sets/{id}`, then removes that set's row and map layer (and its
+    ticked state) immediately.
+- **R36.** When one or more sets are ticked, a **download** control
+  becomes available, offering **GeoJSON** or **KMZ** output, which
+  triggers a browser download of the combined, de-duplicated export (R33)
+  for exactly the ticked sets.
+  - **AC:** The download control is hidden/unavailable whenever zero sets
+    are ticked.
+- **R37.** A **"+ New set"** button creates an empty named set (prompts
+  for a name); an **"Import set…"** control lets the user pick a local
+  `.geojson`/`.json`/`.kml`/`.kmz` file and a name, and imports it via
+  `POST /api/sets/import` (R34).
+- **R38.** After a successful detection run (R26/R27) that found at least
+  one shakehole, an **"Add to set…"** button becomes available in the
+  right-hand detect panel.
+  - **AC:** Clicking it opens a picker listing existing sets (by name and
+    count) plus a "+ Create new set" option (with a name field) and a
+    "Cancel" option; choosing an existing set or creating a new one adds
+    the just-detected features to it via `POST /api/sets/{id}/features`
+    (R32), and the resulting added/skipped counts are shown to the user.
+  - **AC:** The button is hidden again as soon as a new detect run starts,
+    and re-shown only once that run completes with ≥1 result.
+- **R41.** Once shakeholes from a detect run are added to a set (R38),
+  they are no longer shown on the "new detections" layer — they are now
+  saved, so showing them as still-pending would be misleading.
+  - **AC:** Immediately after a successful "Add to set…", the current
+    detect run's results are cleared from the map and the "Add to
+    set…" button is hidden again.
+  - **AC:** If the target set is ticked for display, the just-added
+    features reappear immediately in the saved-set colour scheme (R35)
+    instead, via the existing ticked-set refresh (R35's "ticked sets'
+    layers persist" behaviour reruns on every add). If the target set is
+    not ticked, the features simply disappear from the map until that
+    set is ticked.
+- **R40.** When one or more sets are ticked, a **"Remove shakeholes…"**
+  control becomes available (alongside the download controls of R36) that
+  lets the user delete matching shakeholes from the displayed set(s), via
+  either a single click or a dragged rectangle, both calling `POST
+  /api/sets/{id}/remove-by-bbox` (R39) - a click is simply sent as a
+  zero-size box at the clicked point, so it naturally removes every
+  feature whose box contains that point (e.g. all of them, if several
+  overlap there), reusing the exact same backend logic as a drag.
+  - **AC:** Clicking the control arms a distinctly-styled (red) rectangle
+    draw mode, separate from the normal detect/preview "Draw area" box.
+  - **AC:** While removal mode is active, the cursor over the map is a
+    custom red crosshair (not the baseline grab-hand or leaflet-draw's
+    plain black crosshair), so it's obvious at a glance - without looking
+    at the button - that clicking/dragging on the map will delete
+    shakeholes. Reverts to the normal cursor the moment removal mode is
+    turned off, and is correctly replaced by the usual "grabbing" hand
+    cursor while a right/middle-click pan drag is in progress (R42).
+  - **AC:** A plain click (mouse down and up with negligible movement) on
+    the map removes every shakehole in the ticked set(s) whose box
+    contains the clicked point - including all of them at once if
+    multiple overlap at that point - without needing to drag out a box
+    for a single feature.
+  - **AC:** A real drag (mouse down, moved, then released) still draws
+    and processes a rectangle exactly as before; the click-removal and
+    drag-removal paths don't interfere with each other.
+  - **AC:** Click vs. drag is decided purely by how far the pointer moves
+    between mouse down and mouse up (a small pixel threshold), never by
+    what's underneath the pointer. In particular, starting a drag on top
+    of a shakehole's polygon still draws and processes a rectangle (not
+    an instant single-feature click-removal) - the only way to get the
+    click-removal behaviour is a genuine click (negligible movement),
+    whether that's on empty map or directly on a shakehole.
+  - **AC:** The removal draw mode stays active across multiple
+    clicks/boxes - each one is processed and the tool is ready for the
+    next click or drag immediately - until the user clicks the control
+    again to turn it off, so several removals can be made in a row
+    without re-clicking it each time. Clicking "Draw area" also turns it
+    off. Pressing Escape mid-drag cancels that one in-progress box
+    without performing a removal, leaving removal mode itself active.
+  - **AC:** On completing each click or rectangle, the removal request is
+    sent to every currently-ticked set (not just one), and the total
+    removed count across all of them is reported to the user (or a "no
+    shakeholes intersected" message if zero were removed).
+  - **AC:** Ticked sets' map layers and displayed counts refresh
+    immediately to reflect the removal, without requiring the user to
+    untick/retick.
+  - **AC:** The control is hidden/unavailable whenever zero sets are
+    ticked, matching R36.
+  - **AC:** An **"Undo last removal"** control appears after a click or
+    removal box actually deletes at least one feature, and restores
+    exactly those features (re-added per-set via `POST
+    /api/sets/{id}/features`, so the normal dedup rule applies). Up to
+    the last **20** removals are kept as an undo stack (most recent
+    first) - each click of the control pops and restores one entry, so
+    several removals in a row can each be undone individually; beyond 20,
+    the oldest entry is dropped. The control's label shows a count (e.g.
+    "Undo last removal (3)") whenever more than one entry is pending.
+    Adding features to a set (e.g. via R38's "Add to set…") does **not**
+    clear this stack, since restoring an older entry is always
+    dedup-safe regardless of what else has since been added.
 
 ## 8. Non-functional requirements
 

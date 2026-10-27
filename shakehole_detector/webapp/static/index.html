@@ -7,7 +7,13 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css" />
   <style>
     html, body { height: 100%; margin: 0; font-family: sans-serif; overflow: hidden; }
-    #map { height: 100%; }
+    /* Baseline "you can drag this" hand cursor. Always overridden by
+       leaflet-draw's own inline crosshair cursor while "Draw area" is
+       armed, by the custom red crosshair cursor while removal mode is
+       active, and by the inline "grabbing" cursor applied while an
+       actual pan drag is in progress (inline style beats this class in
+       every case). */
+    #map { height: 100%; cursor: grab; }
     #panel {
       position: absolute; top: 10px; right: 10px; z-index: 1000;
       background: white; padding: 12px 16px; border-radius: 6px;
@@ -30,10 +36,74 @@
     .provider-row select { min-width: 0; }
     .param-row input.invalid { border: 2px solid #d33; background: #fee; }
     .preset-btn { width: auto; padding: 4px 8px; margin: 8px 4px 0 0; font-size: 0.85em; }
+
+    /* Leaflet's default zoom control occupies roughly the top ~76px of the
+       top-left corner; this panel sits directly below it. */
+    #sets-panel {
+      position: absolute; top: 86px; left: 10px; z-index: 1000;
+      background: white; padding: 10px 12px; border-radius: 6px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+      max-width: min(240px, calc(100vw - 20px)); box-sizing: border-box;
+      font-size: 0.85em;
+    }
+    #sets-panel strong { display: block; margin-bottom: 6px; }
+    #sets-list { list-style: none; margin: 0; padding: 0; max-height: 160px; overflow-y: auto; }
+    #sets-list li { display: flex; align-items: center; gap: 4px; padding: 2px 0; }
+    #sets-list li label { flex: 1; display: flex; align-items: center; gap: 4px; cursor: pointer; overflow: hidden; }
+    #sets-list .set-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #sets-list .set-count { color: #666; flex: 0 0 auto; }
+    #sets-list .icon-btn {
+      border: none; background: none; cursor: pointer; padding: 2px 4px; font-size: 1em; flex: 0 0 auto;
+    }
+    #sets-empty { color: #666; margin: 4px 0; }
+    #new-set-btn, #import-set-btn { width: 100%; padding: 6px; margin-top: 6px; cursor: pointer; }
+    #sets-export-row { display: flex; gap: 6px; margin-top: 8px; }
+    #sets-export-row button { flex: 1; padding: 6px; cursor: pointer; }
+    #remove-from-set-btn { width: 100%; padding: 6px; margin-top: 6px; cursor: pointer; background: #fff0f0; border-color: #d9534f; color: #a33; }
+    #remove-from-set-btn.active { background: #d9534f; color: #fff; }
+    #undo-remove-btn { width: 100%; padding: 6px; margin-top: 6px; cursor: pointer; }
+    #sets-status { margin-top: 6px; color: #333; white-space: pre-wrap; }
+
+    .modal-overlay {
+      position: absolute; inset: 0; z-index: 2000;
+      background: rgba(0,0,0,0.35);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .modal-box {
+      background: white; border-radius: 6px; padding: 16px;
+      min-width: 240px; max-width: min(320px, calc(100vw - 40px));
+      box-shadow: 0 2px 10px rgba(0,0,0,0.4);
+      font-size: 0.9em;
+    }
+    .modal-box h3 { margin: 0 0 10px; font-size: 1em; }
+    .modal-box button.modal-choice {
+      display: block; width: 100%; text-align: left; padding: 8px; margin-bottom: 6px;
+      cursor: pointer; border: 1px solid #ccc; border-radius: 4px; background: #f7f7f7;
+    }
+    .modal-box button.modal-choice:hover { background: #eee; }
+    .modal-box input[type="text"] { width: 100%; box-sizing: border-box; padding: 6px; margin-bottom: 8px; }
+    .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+    .modal-actions button { padding: 6px 12px; cursor: pointer; }
   </style>
 </head>
 <body>
   <div id="map"></div>
+  <div id="sets-panel">
+    <strong>Saved sets</strong>
+    <ul id="sets-list"></ul>
+    <p id="sets-empty" style="display:none;">No saved sets yet.</p>
+    <button id="new-set-btn" type="button">+ New set</button>
+    <button id="import-set-btn" type="button">Import set&hellip;</button>
+    <input id="import-set-file" type="file" accept=".geojson,.json,.kml,.kmz" style="display:none;">
+    <div id="sets-export-row" style="display:none;">
+      <button id="export-geojson-btn" type="button">Download GeoJSON</button>
+      <button id="export-kmz-btn" type="button">Download KMZ</button>
+    </div>
+    <button id="remove-from-set-btn" type="button" style="display:none;" title="Click a single shakehole to remove it (removes all overlapping it too), or draw a box over several, to permanently remove them from their set(s) (e.g. false positives).">Remove shakeholes&hellip;</button>
+    <button id="undo-remove-btn" type="button" style="display:none;" title="Restore the shakehole(s) removed by the last click or removal box.">Undo last removal</button>
+    <div id="sets-status"></div>
+  </div>
+  <div id="modal-root"></div>
   <div id="panel">
     <strong>Shakehole Detector</strong>
     <p style="font-size:0.85em;">Click "Draw area", then drag a rectangle on the map.</p>
@@ -47,9 +117,16 @@
     </div>
     <button id="preview-btn" disabled>Preview imagery</button>
     <button id="detect-btn" disabled>Detect shakeholes</button>
+    <button id="add-to-set-btn" style="display:none;">Add to set&hellip;</button>
     <p style="font-size:0.8em; margin: 8px 0 0;">
-      <span style="color:magenta;">&#9632;</span> large shakehole &nbsp;
-      <span style="color:cyan;">&#9632;</span> small shakehole
+      <strong>New detections:</strong><br>
+      <span style="color:red;">&#9632;</span> large &nbsp;
+      <span style="color:yellow;">&#9632;</span> small
+    </p>
+    <p style="font-size:0.8em; margin: 4px 0 0;">
+      <strong>Saved in a set:</strong><br>
+      <span style="color:magenta;">&#9632;</span> large &nbsp;
+      <span style="color:cyan;">&#9632;</span> small
     </p>
     <div id="status"></div>
 
@@ -129,6 +206,72 @@
       );
     });
 
+    // Panning is done exclusively with the right or middle mouse button,
+    // in every mode, so the left button is always free for drawing/clicking
+    // (detect/preview box, removal box, and any future feature-click
+    // interactions). Leaflet's built-in drag-to-pan only ever responds to
+    // the left button, so it's disabled permanently and replaced with a
+    // small custom handler below. Without this, leaflet-draw's rectangle
+    // tool (which listens for a mousedown of *any* button once armed) would
+    // also treat a right/middle-click as "start drawing a box".
+    map.dragging.disable();
+    const mapContainerEl = map.getContainer();
+    mapContainerEl.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    function isPanButton(e) {
+      return e.button === 2 || e.button === 1;
+    }
+
+    let panDrag = null;
+
+    function stopPanDrag() {
+      if (panDrag) mapContainerEl.style.cursor = panDrag.previousCursor;
+      panDrag = null;
+      document.removeEventListener('mousemove', onPanDragMove, true);
+      document.removeEventListener('mouseup', onPanDragEnd, true);
+    }
+
+    function onPanDragMove(e) {
+      if (!panDrag) return;
+      const dx = e.clientX - panDrag.lastX;
+      const dy = e.clientY - panDrag.lastY;
+      panDrag.lastX = e.clientX;
+      panDrag.lastY = e.clientY;
+      if (dx || dy) map.panBy([-dx, -dy], { animate: false });
+    }
+
+    function onPanDragEnd(e) {
+      if (!isPanButton(e)) return;
+      stopPanDrag();
+    }
+
+    // Capture-phase listener on `document` so this runs, and can veto the
+    // event via stopPropagation, before it ever reaches the map container's
+    // own mousedown listeners (Leaflet's and leaflet-draw's) - a listener
+    // added later directly on the container itself cannot reliably pre-empt
+    // those, since they're all on the same target element.
+    document.addEventListener('mousedown', (e) => {
+      if (!isPanButton(e) || !mapContainerEl.contains(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      // Inline style always wins over the baseline "grab" CSS class below
+      // and over leaflet-draw's own inline crosshair cursor while a draw
+      // mode is armed, so this correctly shows a "grabbing hand" during the
+      // drag no matter what mode is currently active. The prior inline
+      // cursor (leaflet-draw's 'crosshair' if a draw mode is armed, or ''
+      // otherwise) is restored - not just cleared - on release, so e.g.
+      // the crosshair correctly reappears after panning mid-draw.
+      panDrag = { lastX: e.clientX, lastY: e.clientY, previousCursor: mapContainerEl.style.cursor };
+      mapContainerEl.style.cursor = 'grabbing';
+      document.addEventListener('mousemove', onPanDragMove, true);
+      document.addEventListener('mouseup', onPanDragEnd, true);
+    }, true);
+
+    // Safety net: if the button is released outside the window/document
+    // (so our own 'mouseup' listener never fires), stop the drag on blur.
+    window.addEventListener('blur', stopPanDrag);
+
+
     const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap contributors',
       maxZoom: 19,
@@ -172,6 +315,7 @@
     // miss, so also offer an explicit button that starts rectangle drawing.
     const drawBtn = document.getElementById('draw-btn');
     drawBtn.addEventListener('click', () => {
+      if (removalModeActive) setRemovalModeActive(false);
       const handler = new L.Draw.Rectangle(map, drawControl.options.draw.rectangle);
       handler.enable();
 
@@ -184,6 +328,151 @@
       };
       map.on('mousemove', onMouseMove);
       map.once(L.Draw.Event.DRAWSTOP, () => map.off('mousemove', onMouseMove));
+    });
+
+    // While true, every drawn rectangle is treated as a "remove shakeholes"
+    // box (handled separately below) instead of the normal detect/preview
+    // box. Stays active - re-arming a fresh rectangle handler after each
+    // box - until the user clicks the button again to turn it off, so
+    // several boxes can be drawn in a row without re-clicking it each time.
+    // The removal tool implements its own click-vs-drag detection (rather
+    // than leaflet-draw's L.Draw.Rectangle, used for the normal "Draw
+    // area" box) so that whether a gesture starts on top of a shakehole's
+    // polygon or on empty map makes no difference to whether it's treated
+    // as a click or a drag - only the total pointer movement between
+    // mousedown and mouseup decides that. See the scenario table in
+    // REQUIREMENTS.md R40 for the exact click/drag x on/off-feature matrix
+    // this guarantees.
+    let removalModeActive = false;
+    const REMOVAL_SHAPE_STYLE = { color: '#d9534f', weight: 2, fillOpacity: 0.1, dashArray: '4 3' };
+    const removeFromSetBtn = document.getElementById('remove-from-set-btn');
+
+    // A custom red crosshair cursor so removal mode is obvious at a glance
+    // without having to look at the button. Set as an *inline* style (like
+    // leaflet-draw's own crosshair cursor for the normal "Draw area" mode)
+    // so it correctly participates in the pan-drag handler's save/restore
+    // of mapContainerEl.style.cursor above.
+    const REMOVAL_CURSOR_SVG = `<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'
+        viewBox='0 0 24 24'>
+      <g stroke='#d9534f' stroke-width='2' stroke-linecap='round'>
+        <line x1='12' y1='1' x2='12' y2='9'/>
+        <line x1='12' y1='15' x2='12' y2='23'/>
+        <line x1='1' y1='12' x2='9' y2='12'/>
+        <line x1='15' y1='12' x2='23' y2='12'/>
+      </g>
+      <circle cx='12' cy='12' r='1.6' fill='#d9534f'/>
+    </svg>`;
+    const REMOVAL_CURSOR =
+      `url("data:image/svg+xml,${encodeURIComponent(REMOVAL_CURSOR_SVG)}") 12 12, crosshair`;
+    const REMOVAL_DRAG_THRESHOLD_PX = 4;
+    let removalGesture = null; // { startLatLng, startX, startY, rectLayer } | null
+
+    function stopRemovalGesture() {
+      if (removalGesture && removalGesture.rectLayer) map.removeLayer(removalGesture.rectLayer);
+      removalGesture = null;
+      document.removeEventListener('mousemove', onRemovalGestureMove, true);
+      document.removeEventListener('mouseup', onRemovalGestureEnd, true);
+      document.removeEventListener('keydown', onRemovalGestureKeydown, true);
+    }
+
+    function onRemovalGestureMove(e) {
+      if (!removalGesture) return;
+      const point = map.mouseEventToContainerPoint(e);
+      const latlng = map.containerPointToLatLng(point);
+      const moved = Math.hypot(e.clientX - removalGesture.startX, e.clientY - removalGesture.startY);
+      if (moved <= REMOVAL_DRAG_THRESHOLD_PX) return;
+      // Movement has exceeded the click/drag threshold - this is now a
+      // drag, regardless of what the gesture started on top of. Show (or
+      // keep updating) the in-progress removal box.
+      const bounds = L.latLngBounds(removalGesture.startLatLng, latlng);
+      if (removalGesture.rectLayer) {
+        removalGesture.rectLayer.setBounds(bounds);
+      } else {
+        removalGesture.rectLayer = L.rectangle(bounds, REMOVAL_SHAPE_STYLE).addTo(map);
+      }
+    }
+
+    function onRemovalGestureEnd(e) {
+      if (!removalGesture || e.button !== 0) return;
+      const { startLatLng, rectLayer } = removalGesture;
+      stopRemovalGesture();
+      // No drag happened (rectLayer only exists once the threshold was
+      // exceeded) - treat this as a click-to-remove at the start point.
+      const bounds = rectLayer ? rectLayer.getBounds() : L.latLngBounds(startLatLng, startLatLng);
+      handleRemovalBox(bounds);
+    }
+
+    function onRemovalGestureKeydown(e) {
+      if (e.key === 'Escape') stopRemovalGesture();
+    }
+
+    mapContainerEl.addEventListener('mousedown', (e) => {
+      if (!removalModeActive || e.button !== 0) return;
+      const latlng = map.containerPointToLatLng(map.mouseEventToContainerPoint(e));
+      removalGesture = { startLatLng: latlng, startX: e.clientX, startY: e.clientY, rectLayer: null };
+      document.addEventListener('mousemove', onRemovalGestureMove, true);
+      document.addEventListener('mouseup', onRemovalGestureEnd, true);
+      document.addEventListener('keydown', onRemovalGestureKeydown, true);
+    });
+
+    // Safety net: if the button is released outside the window/document
+    // (so our own 'mouseup' listener never fires), cancel the gesture
+    // outright on blur rather than guessing at a final box.
+    window.addEventListener('blur', stopRemovalGesture);
+
+    function setRemovalModeActive(active) {
+      removalModeActive = active;
+      removeFromSetBtn.classList.toggle('active', active);
+      removeFromSetBtn.textContent = active
+        ? 'Removing: click or draw box(es)\u2026 click here to stop'
+        : 'Remove shakeholes\u2026';
+      mapContainerEl.style.cursor = active ? REMOVAL_CURSOR : '';
+      if (!active) stopRemovalGesture();
+    }
+
+    removeFromSetBtn.addEventListener('click', () => setRemovalModeActive(!removalModeActive));
+
+    // Undo support for the removal tool - a stack of past removals is
+    // kept (most recent on top), each one restored by re-adding its
+    // removed features via the same add-features endpoint used
+    // elsewhere (dedup-safe, so restoring an older entry after other
+    // features have since been added can never resurrect a hard
+    // duplicate). REMOVAL_UNDO_STACK_DEPTH caps memory/clutter - deep
+    // enough to cover an extended false-positive cleanup session without
+    // being unbounded; the oldest entry is dropped once exceeded.
+    const REMOVAL_UNDO_STACK_DEPTH = 20;
+    let removalHistory = []; // [{ [setId]: removedFeatures[] }], most recent last
+    const undoRemoveBtn = document.getElementById('undo-remove-btn');
+
+    function updateUndoRemovalBtnVisibility() {
+      const count = removalHistory.length;
+      undoRemoveBtn.style.display = count ? '' : 'none';
+      undoRemoveBtn.textContent = count > 1 ? `Undo last removal (${count})` : 'Undo last removal';
+    }
+
+    undoRemoveBtn.addEventListener('click', async () => {
+      if (!removalHistory.length) return;
+      const toRestore = removalHistory.pop();
+      updateUndoRemovalBtnVisibility();
+      let totalRestored = 0;
+      for (const [id, features] of Object.entries(toRestore)) {
+        try {
+          const response = await fetch(`/api/sets/${id}/features`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ features }),
+          });
+          if (!response.ok) continue;
+          const data = await response.json();
+          totalRestored += data.added;
+        } catch (e) {
+          // Set may have been deleted concurrently - skip it.
+        }
+      }
+      setsStatusEl.textContent = totalRestored
+        ? `Restored ${totalRestored} shakehole(s).`
+        : 'Nothing could be restored (the set(s) may have been deleted).';
+      await loadSets();
     });
 
     const previewLayer = L.layerGroup().addTo(map);
@@ -465,6 +754,51 @@
       applyBoxSizeState();
     });
 
+    // Removes any shakeholes from the currently-ticked (displayed) sets
+    // whose bounding box intersects the given query box (a dragged
+    // rectangle, or a zero-size point bounds for a single click - see
+    // handleRemovalBox's two call sites above/below). Applied to every
+    // ticked set in turn so "what's displayed" is "what gets checked".
+    async function handleRemovalBox(bounds) {
+      if (!tickedSetIds.size) return;
+      const body = {
+        min_lat: bounds.getSouth(),
+        min_lng: bounds.getWest(),
+        max_lat: bounds.getNorth(),
+        max_lng: bounds.getEast(),
+      };
+      let totalRemoved = 0;
+      const removedBySetId = {};
+      for (const id of tickedSetIds) {
+        try {
+          const response = await fetch(`/api/sets/${id}/remove-by-bbox`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+          if (!response.ok) continue;
+          const data = await response.json();
+          totalRemoved += data.removed;
+          if (data.removed) removedBySetId[id] = data.removed_features;
+        } catch (e) {
+          // Set may have been deleted concurrently - skip it.
+        }
+      }
+      setsStatusEl.textContent = totalRemoved
+        ? `Removed ${totalRemoved} shakehole(s) from the displayed set(s).`
+        : 'No shakeholes in the displayed set(s) intersected that area.';
+      if (totalRemoved) {
+        // Push this removal onto the undo stack (dropping the oldest
+        // entry if we're over the depth cap) - restoring an entry later
+        // is always dedup-safe even if other features were added to the
+        // set(s) in between, so there's no need to clear earlier entries.
+        removalHistory.push(removedBySetId);
+        if (removalHistory.length > REMOVAL_UNDO_STACK_DEPTH) removalHistory.shift();
+        updateUndoRemovalBtnVisibility();
+        await loadSets();
+      }
+    }
+
     // A different imagery source can mean the preview would show different
     // imagery for the same box (no longer "already previewed"), and may
     // allow a larger/smaller maximum area, so re-check the box against it.
@@ -509,10 +843,14 @@
       }
     });
 
+    const addToSetBtn = document.getElementById('add-to-set-btn');
+    let lastDetectedFeatures = [];
+
     detectBtn.addEventListener('click', async () => {
       if (!currentBounds) return;
       const detectKey = currentDetectKey();
       detectBtn.disabled = true;
+      addToSetBtn.style.display = 'none';
       statusEl.textContent = `Running detection locally using ${providerLabel()} imagery...`;
       resultsLayer.clearLayers();
 
@@ -540,7 +878,7 @@
         const geojson = await response.json();
         L.geoJSON(geojson, {
           style: (feature) => ({
-            color: feature.properties.label === 'large' ? 'magenta' : 'cyan',
+            color: feature.properties.label === 'large' ? 'red' : 'yellow',
             weight: 2,
             fillOpacity: 0.15,
           }),
@@ -551,12 +889,343 @@
 
         statusEl.textContent = `Found ${geojson.features.length} shakehole(s).`;
         detectedKey = detectKey;
+        lastDetectedFeatures = geojson.features;
+        addToSetBtn.style.display = lastDetectedFeatures.length ? '' : 'none';
       } catch (e) {
         statusEl.textContent = 'Error: ' + e.message;
       } finally {
         updateCascadeToggleUi();
       }
     });
+
+    // ---- Saved sets panel ----------------------------------------------
+    const setsListEl = document.getElementById('sets-list');
+    const setsEmptyEl = document.getElementById('sets-empty');
+    const newSetBtn = document.getElementById('new-set-btn');
+    const importSetBtn = document.getElementById('import-set-btn');
+    const importSetFile = document.getElementById('import-set-file');
+    const exportRow = document.getElementById('sets-export-row');
+    const exportGeojsonBtn = document.getElementById('export-geojson-btn');
+    const exportKmzBtn = document.getElementById('export-kmz-btn');
+    const setsStatusEl = document.getElementById('sets-status');
+    const modalRoot = document.getElementById('modal-root');
+
+    const TICKED_SETS_STORAGE_KEY = 'shakehole-ticked-sets';
+    let sets = [];
+    let tickedSetIds = new Set();
+    const setLayerGroups = {}; // set id -> L.geoJSON layer currently shown on the map
+
+    try {
+      const saved = JSON.parse(localStorage.getItem(TICKED_SETS_STORAGE_KEY));
+      if (Array.isArray(saved)) tickedSetIds = new Set(saved);
+    } catch (e) {
+      // ignore corrupt/legacy localStorage value
+    }
+
+    function persistTickedSets() {
+      localStorage.setItem(TICKED_SETS_STORAGE_KEY, JSON.stringify([...tickedSetIds]));
+    }
+
+    function closeModal() {
+      modalRoot.innerHTML = '';
+    }
+
+    // Saved-set features use a different colour scheme to the live
+    // "new detections" results layer (magenta/cyan), so it's always clear
+    // at a glance whether a shakehole on the map is already saved or is
+    // just a pending result from the current detection run.
+    function setLayerStyle(feature) {
+      return {
+        color: feature.properties.label === 'large' ? 'magenta' : 'cyan',
+        weight: 2,
+        fillOpacity: 0.1,
+      };
+    }
+
+    // `force` re-fetches and redraws every currently-ticked set's layer,
+    // even ones already on the map - needed after any mutation that could
+    // change a ticked set's features (add-to-set, rename, delete, import),
+    // since otherwise an already-displayed set's layer would keep showing
+    // stale data until the user manually unticks/reticks it.
+    async function syncTickedLayers(force = false) {
+      Object.keys(setLayerGroups).forEach((id) => {
+        if (!tickedSetIds.has(id) || force) {
+          map.removeLayer(setLayerGroups[id]);
+          delete setLayerGroups[id];
+        }
+      });
+      for (const id of tickedSetIds) {
+        if (setLayerGroups[id]) continue;
+        try {
+          const response = await fetch(`/api/sets/${id}`);
+          if (!response.ok) continue;
+          const data = await response.json();
+          const layer = L.geoJSON({ type: 'FeatureCollection', features: data.features }, {
+            style: setLayerStyle,
+            onEachFeature: (feature, leafletLayer) => {
+              leafletLayer.bindPopup(
+                `${feature.properties.label} shakehole, ~${feature.properties.diameter_m}m (${data.name})`
+              );
+            },
+          });
+          setLayerGroups[id] = layer;
+          layer.addTo(map);
+        } catch (e) {
+          // Set may have been deleted concurrently - skip it.
+        }
+      }
+    }
+
+    function updateExportRowVisibility() {
+      exportRow.style.display = tickedSetIds.size ? '' : 'none';
+      removeFromSetBtn.style.display = tickedSetIds.size ? '' : 'none';
+    }
+
+    function renderSetsList() {
+      setsListEl.innerHTML = '';
+      setsEmptyEl.style.display = sets.length ? 'none' : '';
+      sets.forEach((s) => {
+        const li = document.createElement('li');
+
+        const label = document.createElement('label');
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = tickedSetIds.has(s.id);
+        checkbox.addEventListener('change', async () => {
+          if (checkbox.checked) tickedSetIds.add(s.id);
+          else tickedSetIds.delete(s.id);
+          persistTickedSets();
+          updateExportRowVisibility();
+          await syncTickedLayers();
+        });
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'set-name';
+        nameSpan.textContent = s.name;
+        nameSpan.title = s.name;
+        const countSpan = document.createElement('span');
+        countSpan.className = 'set-count';
+        countSpan.textContent = `(${s.count})`;
+        label.appendChild(checkbox);
+        label.appendChild(nameSpan);
+        label.appendChild(countSpan);
+        li.appendChild(label);
+
+        const renameBtn = document.createElement('button');
+        renameBtn.type = 'button';
+        renameBtn.className = 'icon-btn';
+        renameBtn.title = 'Rename set';
+        renameBtn.textContent = '\u270E';
+        renameBtn.addEventListener('click', () => renameSet(s));
+        li.appendChild(renameBtn);
+
+        const deleteBtn = document.createElement('button');
+        deleteBtn.type = 'button';
+        deleteBtn.className = 'icon-btn';
+        deleteBtn.title = 'Delete set';
+        deleteBtn.textContent = '\u2715';
+        deleteBtn.addEventListener('click', () => deleteSet(s));
+        li.appendChild(deleteBtn);
+
+        setsListEl.appendChild(li);
+      });
+    }
+
+    async function loadSets() {
+      const response = await fetch('/api/sets');
+      sets = await response.json();
+      const validIds = new Set(sets.map((s) => s.id));
+      tickedSetIds = new Set([...tickedSetIds].filter((id) => validIds.has(id)));
+      persistTickedSets();
+      renderSetsList();
+      updateExportRowVisibility();
+      await syncTickedLayers(true);
+    }
+
+    newSetBtn.addEventListener('click', async () => {
+      const name = window.prompt('New set name:');
+      if (!name || !name.trim()) return;
+      try {
+        const response = await fetch('/api/sets', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: name.trim() }),
+        });
+        if (!response.ok) throw new Error(await errorMessage(response));
+        setsStatusEl.textContent = '';
+        await loadSets();
+      } catch (e) {
+        setsStatusEl.textContent = 'Error: ' + e.message;
+      }
+    });
+
+    async function renameSet(s) {
+      const name = window.prompt('Rename set:', s.name);
+      if (!name || !name.trim() || name.trim() === s.name) return;
+      try {
+        const response = await fetch(`/api/sets/${s.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: name.trim() }),
+        });
+        if (!response.ok) throw new Error(await errorMessage(response));
+        await loadSets();
+      } catch (e) {
+        setsStatusEl.textContent = 'Error: ' + e.message;
+      }
+    }
+
+    async function deleteSet(s) {
+      if (!window.confirm(`Delete set "${s.name}"? This cannot be undone.`)) return;
+      try {
+        const response = await fetch(`/api/sets/${s.id}`, { method: 'DELETE' });
+        if (!response.ok) throw new Error(await errorMessage(response));
+        tickedSetIds.delete(s.id);
+        persistTickedSets();
+        await loadSets();
+      } catch (e) {
+        setsStatusEl.textContent = 'Error: ' + e.message;
+      }
+    }
+
+    importSetBtn.addEventListener('click', () => importSetFile.click());
+    importSetFile.addEventListener('change', async () => {
+      const file = importSetFile.files[0];
+      importSetFile.value = '';
+      if (!file) return;
+      const defaultName = file.name.replace(/\.[^./\\]+$/, '');
+      const name = window.prompt('Name for imported set:', defaultName);
+      if (!name || !name.trim()) return;
+      const formData = new FormData();
+      formData.append('name', name.trim());
+      formData.append('file', file);
+      try {
+        const response = await fetch('/api/sets/import', { method: 'POST', body: formData });
+        if (!response.ok) throw new Error(await errorMessage(response));
+        setsStatusEl.textContent = 'Set imported.';
+        await loadSets();
+      } catch (e) {
+        setsStatusEl.textContent = 'Error: ' + e.message;
+      }
+    });
+
+    function downloadExport(format) {
+      const ids = [...tickedSetIds].join(',');
+      if (!ids) return;
+      const url = `/api/sets/export?ids=${encodeURIComponent(ids)}&format=${format}`;
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = '';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+
+    exportGeojsonBtn.addEventListener('click', () => downloadExport('geojson'));
+    exportKmzBtn.addEventListener('click', () => downloadExport('kmz'));
+
+    async function submitAddToSet(setId, features) {
+      closeModal();
+      try {
+        const response = await fetch(`/api/sets/${setId}/features`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ features }),
+        });
+        if (!response.ok) throw new Error(await errorMessage(response));
+        const body = await response.json();
+        setsStatusEl.textContent = `Added ${body.added} to "${body.name}", skipped ${body.skipped} duplicate(s).`;
+        // These shakeholes are now saved, so stop showing them as "new
+        // detections" on the map - if their set is ticked for display they
+        // reappear (in the saved-set colour) via syncTickedLayers below;
+        // otherwise they simply disappear until that set is ticked.
+        resultsLayer.clearLayers();
+        lastDetectedFeatures = [];
+        addToSetBtn.style.display = 'none';
+        await loadSets();
+      } catch (e) {
+        setsStatusEl.textContent = 'Error: ' + e.message;
+      }
+    }
+
+    function showAddToSetModal(features) {
+      const overlay = document.createElement('div');
+      overlay.className = 'modal-overlay';
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) closeModal();
+      });
+
+      const box = document.createElement('div');
+      box.className = 'modal-box';
+
+      const title = document.createElement('h3');
+      title.textContent = 'Add to set';
+      box.appendChild(title);
+
+      if (!sets.length) {
+        const p = document.createElement('p');
+        p.style.fontSize = '0.85em';
+        p.textContent = 'No sets yet - create one below.';
+        box.appendChild(p);
+      } else {
+        sets.forEach((s) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'modal-choice';
+          btn.textContent = `${s.name} (${s.count})`;
+          btn.addEventListener('click', () => submitAddToSet(s.id, features));
+          box.appendChild(btn);
+        });
+      }
+
+      const newInput = document.createElement('input');
+      newInput.type = 'text';
+      newInput.placeholder = 'New set name';
+      box.appendChild(newInput);
+
+      const newBtn = document.createElement('button');
+      newBtn.type = 'button';
+      newBtn.className = 'modal-choice';
+      newBtn.textContent = '+ Create new set';
+      newBtn.addEventListener('click', async () => {
+        const name = newInput.value.trim();
+        if (!name) {
+          newInput.focus();
+          return;
+        }
+        try {
+          const response = await fetch('/api/sets', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name }),
+          });
+          if (!response.ok) throw new Error(await errorMessage(response));
+          const created = await response.json();
+          sets.push(created);
+          await submitAddToSet(created.id, features);
+        } catch (e) {
+          setsStatusEl.textContent = 'Error: ' + e.message;
+        }
+      });
+      box.appendChild(newBtn);
+
+      const actions = document.createElement('div');
+      actions.className = 'modal-actions';
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.addEventListener('click', closeModal);
+      actions.appendChild(cancelBtn);
+      box.appendChild(actions);
+
+      overlay.appendChild(box);
+      modalRoot.appendChild(overlay);
+    }
+
+    addToSetBtn.addEventListener('click', () => {
+      if (lastDetectedFeatures.length) showAddToSetModal(lastDetectedFeatures);
+    });
+
+    loadSets();
   </script>
 </body>
 </html>
