@@ -323,9 +323,10 @@ a command-line tool and a local-only browser UI.
   visible detection-setting inputs are valid, must call `/api/detect` with
   the current box, imagery source, and cascade settings, and render
   returned detections on the map as a "new detections" layer, visually
-  distinct from saved-set features (R35/R41): magenta polygons for
-  "large", cyan for "small"; clicking a polygon's popup shows its label
-  and estimated diameter.
+  distinct from saved-set features (R35/R41): bright red polygons for
+  "large", bright yellow for "small" (chosen for visibility against
+  typically-green satellite imagery); clicking a polygon's popup shows
+  its label and estimated diameter.
   - **AC:** Both cascade checkboxes unchecked disables the button with an
     explanatory tooltip (mirrors backend rejection, R15).
   - **AC:** Any invalid detection-setting input (see R28) disables the
@@ -383,7 +384,8 @@ a command-line tool and a local-only browser UI.
     on the map as a distinct layer, coloured differently from the live
     "new detections" layer so saved shakeholes are always visually
     distinguishable at a glance from pending/unsaved ones (R41):
-    blue=large, green=small (vs. magenta/cyan for new detections, R26).
+    magenta=large, cyan=small (vs. bright red/yellow for new detections,
+    R26).
   - **AC:** Multiple sets may be ticked simultaneously; each contributes
     its own map layer, and unticking one removes only that set's layer.
   - **AC:** Ticked sets' layers persist across drawing a new box and

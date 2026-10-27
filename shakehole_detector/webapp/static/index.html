@@ -114,13 +114,13 @@
     <button id="add-to-set-btn" style="display:none;">Add to set&hellip;</button>
     <p style="font-size:0.8em; margin: 8px 0 0;">
       <strong>New detections:</strong><br>
-      <span style="color:magenta;">&#9632;</span> large &nbsp;
-      <span style="color:cyan;">&#9632;</span> small
+      <span style="color:red;">&#9632;</span> large &nbsp;
+      <span style="color:yellow;">&#9632;</span> small
     </p>
     <p style="font-size:0.8em; margin: 4px 0 0;">
       <strong>Saved in a set:</strong><br>
-      <span style="color:blue;">&#9632;</span> large &nbsp;
-      <span style="color:green;">&#9632;</span> small
+      <span style="color:magenta;">&#9632;</span> large &nbsp;
+      <span style="color:cyan;">&#9632;</span> small
     </p>
     <div id="status"></div>
 
@@ -738,7 +738,7 @@
         const geojson = await response.json();
         L.geoJSON(geojson, {
           style: (feature) => ({
-            color: feature.properties.label === 'large' ? 'magenta' : 'cyan',
+            color: feature.properties.label === 'large' ? 'red' : 'yellow',
             weight: 2,
             fillOpacity: 0.15,
           }),
@@ -796,7 +796,7 @@
     // just a pending result from the current detection run.
     function setLayerStyle(feature) {
       return {
-        color: feature.properties.label === 'large' ? 'blue' : 'green',
+        color: feature.properties.label === 'large' ? 'magenta' : 'cyan',
         weight: 2,
         fillOpacity: 0.1,
       };
