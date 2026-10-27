@@ -538,6 +538,21 @@ a command-line tool and a local-only browser UI.
 - **NFR6 (Code quality gates).** All Python changes must pass the existing
   `pytest` suite and `flake8 shakehole_detector tests` with no new failures
   before being considered complete.
+- **NFR7 (Explicit backend-down indicator).** The UI must never silently
+  look fully functional while its own backend is unreachable (distinct
+  from a normal HTTP error response, which means the server is up) - the
+  base map tiles come directly from OpenStreetMap/Esri regardless of the
+  backend's state, so this isn't otherwise obvious until a detect/preview/
+  sets action is attempted. A global `fetch()` wrapper shows a persistent,
+  fixed-position banner ("Can't reach the backend server…") the moment any
+  request to the backend fails at the network level, covering every call
+  site (including the initial page-load `loadSets()` call, which previously
+  had no error handling at all and failed as a silent unhandled rejection).
+  While the banner is shown, a background health-check (pinging
+  `/api/sets` every 3s) auto-hides it and refreshes saved sets as soon as
+  the backend becomes reachable again, with no page reload required.
+  Existing per-action error messages (e.g. `statusEl`/`setsStatusEl` text)
+  are unaffected — the banner supplements them rather than replacing them.
 
 ## 9. Explicitly out of scope / known limitations
 
