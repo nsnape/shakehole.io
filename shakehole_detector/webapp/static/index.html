@@ -8,9 +8,11 @@
   <style>
     html, body { height: 100%; margin: 0; font-family: sans-serif; overflow: hidden; }
     /* Baseline "you can drag this" hand cursor. Always overridden by
-       leaflet-draw's own inline crosshair cursor while a draw mode is
-       armed (inline style beats this class), and by the inline "grabbing"
-       cursor applied while an actual pan drag is in progress. */
+       leaflet-draw's own inline crosshair cursor while "Draw area" is
+       armed, by the custom red crosshair cursor while removal mode is
+       active, and by the inline "grabbing" cursor applied while an
+       actual pan drag is in progress (inline style beats this class in
+       every case). */
     #map { height: 100%; cursor: grab; }
     #panel {
       position: absolute; top: 10px; right: 10px; z-index: 1000;
@@ -344,6 +346,24 @@
     let removalModeActive = false;
     const REMOVAL_SHAPE_STYLE = { color: '#d9534f', weight: 2, fillOpacity: 0.1, dashArray: '4 3' };
     const removeFromSetBtn = document.getElementById('remove-from-set-btn');
+
+    // A custom red crosshair cursor so removal mode is obvious at a glance
+    // without having to look at the button. Set as an *inline* style (like
+    // leaflet-draw's own crosshair cursor for the normal "Draw area" mode)
+    // so it correctly participates in the pan-drag handler's save/restore
+    // of mapContainerEl.style.cursor above.
+    const REMOVAL_CURSOR_SVG = `<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'
+        viewBox='0 0 24 24'>
+      <g stroke='#d9534f' stroke-width='2' stroke-linecap='round'>
+        <line x1='12' y1='1' x2='12' y2='9'/>
+        <line x1='12' y1='15' x2='12' y2='23'/>
+        <line x1='1' y1='12' x2='9' y2='12'/>
+        <line x1='15' y1='12' x2='23' y2='12'/>
+      </g>
+      <circle cx='12' cy='12' r='1.6' fill='#d9534f'/>
+    </svg>`;
+    const REMOVAL_CURSOR =
+      `url("data:image/svg+xml,${encodeURIComponent(REMOVAL_CURSOR_SVG)}") 12 12, crosshair`;
     const REMOVAL_DRAG_THRESHOLD_PX = 4;
     let removalGesture = null; // { startLatLng, startX, startY, rectLayer } | null
 
@@ -406,6 +426,7 @@
       removeFromSetBtn.textContent = active
         ? 'Removing: click or draw box(es)\u2026 click here to stop'
         : 'Remove shakeholes\u2026';
+      mapContainerEl.style.cursor = active ? REMOVAL_CURSOR : '';
       if (!active) stopRemovalGesture();
     }
 

@@ -461,6 +461,13 @@ a command-line tool and a local-only browser UI.
   overlap there), reusing the exact same backend logic as a drag.
   - **AC:** Clicking the control arms a distinctly-styled (red) rectangle
     draw mode, separate from the normal detect/preview "Draw area" box.
+  - **AC:** While removal mode is active, the cursor over the map is a
+    custom red crosshair (not the baseline grab-hand or leaflet-draw's
+    plain black crosshair), so it's obvious at a glance - without looking
+    at the button - that clicking/dragging on the map will delete
+    shakeholes. Reverts to the normal cursor the moment removal mode is
+    turned off, and is correctly replaced by the usual "grabbing" hand
+    cursor while a right/middle-click pan drag is in progress (R42).
   - **AC:** A plain click (mouse down and up with negligible movement) on
     the map removes every shakehole in the ticked set(s) whose box
     contains the clicked point - including all of them at once if
