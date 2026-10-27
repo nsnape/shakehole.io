@@ -55,6 +55,7 @@
     #sets-export-row button { flex: 1; padding: 6px; cursor: pointer; }
     #remove-from-set-btn { width: 100%; padding: 6px; margin-top: 6px; cursor: pointer; background: #fff0f0; border-color: #d9534f; color: #a33; }
     #remove-from-set-btn.active { background: #d9534f; color: #fff; }
+    #undo-remove-btn { width: 100%; padding: 6px; margin-top: 6px; cursor: pointer; }
     #sets-status { margin-top: 6px; color: #333; white-space: pre-wrap; }
 
     .modal-overlay {
@@ -93,6 +94,7 @@
       <button id="export-kmz-btn" type="button">Download KMZ</button>
     </div>
     <button id="remove-from-set-btn" type="button" style="display:none;" title="Draw a box over displayed shakehole(s) to permanently remove them from their set(s) (e.g. false positives).">Remove shakeholes&hellip;</button>
+    <button id="undo-remove-btn" type="button" style="display:none;" title="Restore the shakehole(s) removed by the last removal box.">Undo last removal</button>
     <div id="sets-status"></div>
   </div>
   <div id="modal-root"></div>
@@ -235,6 +237,7 @@
     // miss, so also offer an explicit button that starts rectangle drawing.
     const drawBtn = document.getElementById('draw-btn');
     drawBtn.addEventListener('click', () => {
+      if (removalModeActive) setRemovalModeActive(false);
       const handler = new L.Draw.Rectangle(map, drawControl.options.draw.rectangle);
       handler.enable();
 
@@ -249,25 +252,78 @@
       map.once(L.Draw.Event.DRAWSTOP, () => map.off('mousemove', onMouseMove));
     });
 
-    // While true, the next drawn rectangle is treated as a "remove shakeholes"
-    // box (handled separately below) instead of the normal detect/preview box.
+    // While true, every drawn rectangle is treated as a "remove shakeholes"
+    // box (handled separately below) instead of the normal detect/preview
+    // box. Stays active - re-arming a fresh rectangle handler after each
+    // box - until the user clicks the button again to turn it off, so
+    // several boxes can be drawn in a row without re-clicking it each time.
     let removalModeActive = false;
+    let currentRemovalHandler = null;
     const REMOVAL_SHAPE_STYLE = { color: '#d9534f', weight: 2, fillOpacity: 0.1, dashArray: '4 3' };
     const removeFromSetBtn = document.getElementById('remove-from-set-btn');
-    removeFromSetBtn.addEventListener('click', () => {
-      removalModeActive = true;
-      removeFromSetBtn.classList.add('active');
-      removeFromSetBtn.textContent = 'Draw a box over shakeholes to remove\u2026';
-      const handler = new L.Draw.Rectangle(map, { shapeOptions: REMOVAL_SHAPE_STYLE });
-      handler.enable();
+
+    function armRemovalRectangle() {
+      currentRemovalHandler = new L.Draw.Rectangle(map, { shapeOptions: REMOVAL_SHAPE_STYLE });
+      currentRemovalHandler.enable();
       map.once(L.Draw.Event.DRAWSTOP, () => {
-        // Covers cancelling (e.g. Escape) without completing a box.
-        if (removalModeActive) {
-          removalModeActive = false;
-          removeFromSetBtn.classList.remove('active');
-          removeFromSetBtn.textContent = 'Remove shakeholes\u2026';
-        }
+        // Fires both when a box completes and when the user cancels it
+        // (e.g. Escape) - either way, re-arm so removal mode keeps going
+        // until setRemovalModeActive(false) is called.
+        if (removalModeActive) armRemovalRectangle();
       });
+    }
+
+    function setRemovalModeActive(active) {
+      removalModeActive = active;
+      removeFromSetBtn.classList.toggle('active', active);
+      removeFromSetBtn.textContent = active
+        ? 'Drawing removal box(es)\u2026 click to stop'
+        : 'Remove shakeholes\u2026';
+      if (active) {
+        armRemovalRectangle();
+      } else if (currentRemovalHandler) {
+        currentRemovalHandler.disable();
+        currentRemovalHandler = null;
+      }
+    }
+
+    removeFromSetBtn.addEventListener('click', () => setRemovalModeActive(!removalModeActive));
+
+    // Undo support for the removal tool - only the single most recent
+    // deletion is kept (a new removal, or adding features to any set,
+    // replaces/drops it), restored by re-adding the removed features via
+    // the same add-features endpoint used elsewhere (dedup-safe).
+    let lastRemoval = null; // { [setId]: removedFeatures[] } | null
+    const undoRemoveBtn = document.getElementById('undo-remove-btn');
+
+    function updateUndoRemovalBtnVisibility() {
+      undoRemoveBtn.style.display = lastRemoval ? '' : 'none';
+    }
+
+    undoRemoveBtn.addEventListener('click', async () => {
+      if (!lastRemoval) return;
+      const toRestore = lastRemoval;
+      lastRemoval = null;
+      updateUndoRemovalBtnVisibility();
+      let totalRestored = 0;
+      for (const [id, features] of Object.entries(toRestore)) {
+        try {
+          const response = await fetch(`/api/sets/${id}/features`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ features }),
+          });
+          if (!response.ok) continue;
+          const data = await response.json();
+          totalRestored += data.added;
+        } catch (e) {
+          // Set may have been deleted concurrently - skip it.
+        }
+      }
+      setsStatusEl.textContent = totalRestored
+        ? `Restored ${totalRestored} shakehole(s).`
+        : 'Nothing could be restored (the set(s) may have been deleted).';
+      await loadSets();
     });
 
     const previewLayer = L.layerGroup().addTo(map);
@@ -541,9 +597,8 @@
 
     map.on(L.Draw.Event.CREATED, (e) => {
       if (removalModeActive) {
-        removalModeActive = false;
-        removeFromSetBtn.classList.remove('active');
-        removeFromSetBtn.textContent = 'Remove shakeholes\u2026';
+        // Mode stays active (armRemovalRectangle's DRAWSTOP listener
+        // re-arms the next box) until the button is clicked again.
         handleRemovalBox(e.layer.getBounds());
         return;
       }
@@ -568,6 +623,7 @@
         max_lng: bounds.getEast(),
       };
       let totalRemoved = 0;
+      const removedBySetId = {};
       for (const id of tickedSetIds) {
         try {
           const response = await fetch(`/api/sets/${id}/remove-by-bbox`, {
@@ -578,6 +634,7 @@
           if (!response.ok) continue;
           const data = await response.json();
           totalRemoved += data.removed;
+          if (data.removed) removedBySetId[id] = data.removed_features;
         } catch (e) {
           // Set may have been deleted concurrently - skip it.
         }
@@ -586,6 +643,12 @@
         ? `Removed ${totalRemoved} shakehole(s) from the displayed set(s).`
         : 'No shakeholes in the displayed set(s) intersected that box.';
       if (totalRemoved) {
+        // Only the most recent deletion is kept for undo (overwrites any
+        // earlier one), and is dropped entirely as soon as new features
+        // are added to a set, since restoring stale removed features
+        // alongside newly-added ones could silently resurrect duplicates.
+        lastRemoval = removedBySetId;
+        updateUndoRemovalBtnVisibility();
         await loadSets();
       }
     }
@@ -922,6 +985,10 @@
         if (!response.ok) throw new Error(await errorMessage(response));
         const body = await response.json();
         setsStatusEl.textContent = `Added ${body.added} to "${body.name}", skipped ${body.skipped} duplicate(s).`;
+        // New features landed in a set, so any still-pending "undo last
+        // removal" buffer could resurrect duplicates alongside them - drop it.
+        lastRemoval = null;
+        updateUndoRemovalBtnVisibility();
         await loadSets();
       } catch (e) {
         setsStatusEl.textContent = 'Error: ' + e.message;

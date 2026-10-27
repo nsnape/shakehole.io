@@ -253,8 +253,9 @@ a command-line tool and a local-only browser UI.
   - **AC:** Uses rectangle-overlap (intersection), not just
     centre-containment, so a feature only partially inside the query box
     is still removed.
-  - **AC:** Returns the set's updated summary plus a `removed` count;
-    HTTP 404 if the set id doesn't exist.
+  - **AC:** Returns the set's updated summary plus a `removed` count and
+    the `removed_features` themselves (so a caller can offer an undo by
+    re-adding them); HTTP 404 if the set id doesn't exist.
   - **AC:** A feature with no usable polygon geometry is never removed.
   - **AC:** If nothing matches, the set is left unmodified (its
     `updated_at` is not bumped).
@@ -416,7 +417,12 @@ a command-line tool and a local-only browser UI.
   displayed set(s) via `POST /api/sets/{id}/remove-by-bbox` (R39).
   - **AC:** Clicking the control arms a distinctly-styled (red) rectangle
     draw mode, separate from the normal detect/preview "Draw area" box.
-  - **AC:** On completing the rectangle, the removal request is sent to
+  - **AC:** The removal draw mode stays active across multiple boxes -
+    each completed box is processed and a fresh rectangle handler is
+    immediately re-armed - until the user clicks the control again to
+    turn it off, so several boxes can be drawn in a row without
+    re-clicking it each time. Clicking "Draw area" also turns it off.
+  - **AC:** On completing each rectangle, the removal request is sent to
     every currently-ticked set (not just one), and the total removed count
     across all of them is reported to the user (or a "no shakeholes
     intersected" message if zero were removed).
@@ -425,6 +431,14 @@ a command-line tool and a local-only browser UI.
     untick/retick.
   - **AC:** The control is hidden/unavailable whenever zero sets are
     ticked, matching R36.
+  - **AC:** An **"Undo last removal"** control appears after a removal box
+    actually deletes at least one feature, and restores exactly those
+    features (re-added per-set via `POST /api/sets/{id}/features`, so
+    the normal dedup rule applies). Only the single most recent removal
+    is kept - a later removal replaces it, and adding any features to a
+    set (e.g. via R38's "Add to set…") drops it entirely, since restoring
+    stale removed features alongside newly-added ones could silently
+    resurrect duplicates.
 
 ## 8. Non-functional requirements
 
