@@ -45,6 +45,15 @@ _DEDUPE_DIAMETER_TOLERANCE_M = 0.5
 # containing the other, rather than neither containing the other.
 _CONTAINMENT_EPSILON_DEG = 1e-9
 
+# Cell size (in degrees) for the spatial index merge_features() uses to
+# avoid comparing every incoming feature against every already-kept one
+# (O(n^2), which made exporting/merging sets with thousands of features
+# take tens of seconds). ~0.01 deg is roughly 1km even at high latitudes -
+# comfortably larger than any realistic single shakehole's extent plus
+# _DEDUPE_DISTANCE_M, so two features that could possibly be duplicates of
+# one another are always either in the same grid cell or an adjacent one.
+_DEDUPE_GRID_DEG = 0.01
+
 
 def _sets_dir() -> Path:
     """Re-reads the configured directory on every call (rather than caching
@@ -251,19 +260,68 @@ def _is_duplicate(existing: dict, candidate: dict) -> bool:
     return abs(existing_diameter - candidate_diameter) <= _DEDUPE_DIAMETER_TOLERANCE_M
 
 
+def _feature_grid_point(feature: dict) -> tuple[float, float] | None:
+    """A (lat, lng) point used only to place a feature in the spatial index
+    below - its detection center when available (set by the pipeline, see
+    pipeline.to_geojson), else its bbox midpoint. None if the feature has
+    neither, in which case `_is_duplicate` can never match it against
+    anything anyway (it needs a bbox or a center on both sides), so it's
+    safe to skip indexing/checking it entirely."""
+    center = _feature_center(feature)
+    if center is not None:
+        return center
+    bbox = _feature_bbox(feature)
+    if bbox is None:
+        return None
+    min_lat, min_lng, max_lat, max_lng = bbox
+    return (min_lat + max_lat) / 2, (min_lng + max_lng) / 2
+
+
+def _grid_cell(lat: float, lng: float) -> tuple[int, int]:
+    return (math.floor(lat / _DEDUPE_GRID_DEG), math.floor(lng / _DEDUPE_GRID_DEG))
+
+
 def merge_features(existing: list[dict], incoming: list[dict]) -> tuple[list[dict], int, int]:
     """Returns (merged_features, added_count, skipped_count), skipping any
     incoming feature whose box is entirely inside (or exactly matches) one
     already kept, or that's otherwise a near-identical re-detection (see
     `_is_duplicate`), of one already in `existing` or already added from
-    `incoming` itself."""
+    `incoming` itself.
+
+    Uses a spatial grid index (see _DEDUPE_GRID_DEG) rather than comparing
+    every candidate against every kept feature - with thousands of features
+    in a set, a naive O(n^2) check took tens of seconds (e.g. exporting a
+    single ~6000-feature set)."""
     merged = list(existing)
+    index: dict[tuple[int, int], list[int]] = {}
+
+    def _index_feature(idx: int, feature: dict) -> None:
+        point = _feature_grid_point(feature)
+        if point is None:
+            return  # Can never be a duplicate of anything - see _feature_grid_point.
+        index.setdefault(_grid_cell(*point), []).append(idx)
+
+    for i, feature in enumerate(merged):
+        _index_feature(i, feature)
+
     added = skipped = 0
     for candidate in incoming:
-        if any(_is_duplicate(kept, candidate) for kept in merged):
+        point = _feature_grid_point(candidate)
+        if point is None:
+            nearby_indices: list[int] = []  # Never a duplicate of anything - always keep.
+        else:
+            cell_lat, cell_lng = _grid_cell(*point)
+            nearby_indices = [
+                i
+                for d_lat in (-1, 0, 1)
+                for d_lng in (-1, 0, 1)
+                for i in index.get((cell_lat + d_lat, cell_lng + d_lng), [])
+            ]
+        if any(_is_duplicate(merged[i], candidate) for i in nearby_indices):
             skipped += 1
             continue
         merged.append(candidate)
+        _index_feature(len(merged) - 1, candidate)
         added += 1
     return merged, added, skipped
 
@@ -313,6 +371,12 @@ def remove_features_in_bbox(
 def combined_geojson(set_ids: list[str]) -> dict:
     """Combines one or more sets' features into a single FeatureCollection,
     de-duplicating across the selected sets (not just within each one)."""
+    if len(set_ids) == 1:
+        # A single set is already internally de-duplicated (every addition
+        # already goes through merge_features, see add_features), so there
+        # is nothing to re-check here - skip straight to its features
+        # rather than needlessly re-running merge_features over them.
+        return {"type": "FeatureCollection", "features": list(_load(set_ids[0]).features)}
     combined: list[dict] = []
     for set_id in set_ids:
         saved_set = _load(set_id)

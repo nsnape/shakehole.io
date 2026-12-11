@@ -553,6 +553,15 @@ a command-line tool and a local-only browser UI.
   the backend becomes reachable again, with no page reload required.
   Existing per-action error messages (e.g. `statusEl`/`setsStatusEl` text)
   are unaffected — the banner supplements them rather than replacing them.
+- **NFR8 (Performance — set merge/export at scale).** Deduplicating and
+  combining saved-set features (`merge_features`, used by `add_features`
+  and set export/import) must use a spatial grid index rather than
+  comparing every feature against every other one - a naive O(n²) check
+  took ~28s to export a single ~6000-feature set. Exporting a single set
+  never re-runs dedup at all (it's already guaranteed duplicate-free by
+  `add_features`); combining multiple sets for export still dedupes across
+  them, but via the grid index so it stays fast as sets grow into the
+  thousands.
 
 ## 9. Explicitly out of scope / known limitations
 
